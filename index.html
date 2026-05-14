@@ -3,9 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>JORMUNDGANDRSSON — MULTI-BROKER TERMINAL v3</title>
+<title>JORMUNDGANDRSSON — MULTI-BROKER TERMINAL v4</title>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#0a0a0a;color:#fff;font-family:'JetBrains Mono',monospace;font-size:11px;line-height:1.45;overflow:hidden;height:100vh;display:flex;flex-direction:column}
@@ -24,8 +25,8 @@ body{background:#0a0a0a;color:#fff;font-family:'JetBrains Mono',monospace;font-s
 .nav-tab.active{color:#f1c40f;border-bottom-color:#f1c40f}
 .nav-tab:hover:not(.active){color:#888}
 /* Body layout */
-.body{display:flex;flex:1;overflow:hidden}
-.main{flex:1;min-width:0;overflow-y:auto;display:flex;flex-direction:column}
+.body{display:flex;flex:1;overflow:hidden;min-height:0}
+.main{flex:1;min-width:0;overflow-y:auto;display:block;max-height:calc(100vh - 80px);min-height:0}
 .sidebar{width:200px;flex-shrink:0;border-left:1px solid #161616;overflow-y:auto}
 /* Global control bar */
 .gc-bar{background:#111;border-bottom:1px solid #1a1a1a;padding:8px 14px;display:flex;align-items:center;gap:0;flex-shrink:0;flex-wrap:nowrap}
@@ -67,6 +68,7 @@ body{background:#0a0a0a;color:#fff;font-family:'JetBrains Mono',monospace;font-s
 .btn-g{color:#2ecc71;border-color:#1a5c2c}.btn-g:hover{background:#030a06}
 .btn-r{color:#e74c3c;border-color:#5c1a1a}.btn-r:hover{background:#0a0303}
 .btn-go{color:#f1c40f;border-color:#5c4800}.btn-go:hover{background:#0a0a00}
+.btn-am{color:#e67e22;border-color:#5c2e00}.btn-am:hover{background:#0a0500}
 .btn-sm{padding:2px 8px;font-size:10px}
 /* Inputs */
 input,select{background:#111;color:#fff;border:1px solid #222;padding:3px 7px;font-family:'JetBrains Mono',monospace;font-size:11px;width:100%}
@@ -146,7 +148,7 @@ label{font-size:8px;color:#444;letter-spacing:1px;display:block;margin-bottom:2p
 ::-webkit-scrollbar-track{background:#0a0a0a}
 ::-webkit-scrollbar-thumb{background:#222}
 /* Profile overlay */
-#profile-overlay{position:fixed;inset:0;background:#050505;z-index:9000;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace}
+#profile-overlay{position:fixed;inset:0;background:#050505;z-index:9000;display:none;flex-direction:column;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace}
 .po-box{border:1px solid #222;padding:30px 36px;min-width:400px;max-width:520px;background:#0d0d0d}
 .po-title{color:#f1c40f;font-size:14px;font-weight:600;letter-spacing:4px;margin-bottom:4px}
 .po-sub{font-size:9px;color:#444;letter-spacing:2px;margin-bottom:24px}
@@ -164,7 +166,7 @@ label{font-size:8px;color:#444;letter-spacing:1px;display:block;margin-bottom:2p
 .profile-bar-name{color:#f1c40f;letter-spacing:2px;font-weight:600}
 .profile-bar-label{color:#444;letter-spacing:1.5px;margin-right:6px}
 /* Settings view */
-.settings-main{flex:1;overflow-y:auto;padding:10px}
+.settings-main{display:block;overflow:visible;padding:10px;padding-bottom:120px;height:auto;max-height:none}
 .settings-section{background:#0d0d0d;border:1px solid #1a1a1a;padding:12px 14px;margin-bottom:8px}
 .settings-title{font-size:8px;color:#444;letter-spacing:2px;text-transform:uppercase;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #161616}
 .settings-row{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
@@ -176,15 +178,28 @@ label{font-size:8px;color:#444;letter-spacing:1px;display:block;margin-bottom:2p
 .cap-summary-tbl th{font-size:8px;color:#444;letter-spacing:1px;padding:4px 8px;border-bottom:1px solid #181818;text-align:left;font-weight:400;text-transform:uppercase}
 .cap-summary-tbl td{padding:5px 8px;border-bottom:1px solid #0f0f0f}
 .cap-summary-tbl tr:last-child td{border-bottom:none}
+/* Supabase sync */
+#sync-indicator{position:fixed;top:6px;right:52px;font-size:8px;font-family:'JetBrains Mono',monospace;letter-spacing:1.5px;z-index:8000;padding:2px 7px;border:1px solid;pointer-events:auto;opacity:0;transition:opacity .4s}
+#sync-indicator.show{opacity:1}
+#sync-indicator.sync-ok{color:#2ecc71;border-color:#1a5c2c;background:#020805}
+#sync-indicator.sync-err{color:#e74c3c;border-color:#5c1a1a;background:#080202}
+#sync-indicator.sync-ing{color:#f1c40f;border-color:#5c4800;background:#080800}
+#sync-indicator.sync-live{color:#3498db;border-color:#133a5c;background:#010810}
+.sb-cfg-row{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.sb-cfg-label{font-size:9px;color:#888;letter-spacing:1px;min-width:110px;flex-shrink:0}
+.sb-cfg-input{flex:1;min-width:200px;height:26px;font-size:10px;font-family:'JetBrains Mono',monospace}
+.sb-status-dot{width:7px;height:7px;border-radius:50%;display:inline-block;margin-right:5px;flex-shrink:0}
+.sb-status-row{display:flex;align-items:center;font-size:10px;padding:6px 0}
 </style>
 </head>
 <body>
 <div id="root"></div>
 <div id="toast"></div>
 <div id="profile-overlay"></div>
+<div id="sync-indicator"></div>
 <script>
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
-const MG_N=[1,2,5,11],MG_R=[23,50,104],SK='jormund_v5';
+const MG_N=[1,2,5,11],MG_R=[23,50,104],MG_FULL=[1,2,5,11,23,50,104],SK='jormund_v5';
 const BIDS=['b1','b2','b3'];
 const BR_CFG={
   b1:{name:'BROKER 1',label:'AZUL',   color:'#3498db',border:'#1a4a6c',dim:'#0a1e2e'},
@@ -193,11 +208,125 @@ const BR_CFG={
 };
 const PROFILE_LIST_KEY='jormund_profiles';
 const ACTIVE_PROFILE_KEY='jormund_active_profile';
+const SB_CFG_KEY='jormund_sb_cfg';
+
+// ─── SUPABASE LAYER ───────────────────────────────────────────────────────────
+let _sb=null;          // supabase client instance
+let _sbReady=false;    // true once connected & tested
+let _sbRealtime=null;  // active realtime subscription
+let _syncTimer=null;
+let _pendingSync=false;
+
+function sbCfgLoad(){
+  try{return JSON.parse(localStorage.getItem(SB_CFG_KEY)||'{}');}catch(e){return{};}
+}
+function sbCfgSave(url,key){
+  localStorage.setItem(SB_CFG_KEY,JSON.stringify({url:url.trim(),key:key.trim()}));
+}
+
+async function sbInit(url,anonKey){
+  try{
+    if(!url||!anonKey)return false;
+    _sb=supabase.createClient(url.trim(),anonKey.trim(),{
+      realtime:{params:{eventsPerSecond:10}},
+      auth:{persistSession:false}
+    });
+    // Test connection: upsert a probe row
+    const {error}=await _sb.from('profile_state').select('profile_id').limit(1);
+    if(error&&error.code!=='PGRST116'){console.warn('SB test:',error);_sb=null;_sbReady=false;return false;}
+    _sbReady=true;
+    syncIndicator('ok','SUPABASE OK');
+    return true;
+  }catch(e){console.warn('sbInit error:',e);_sb=null;_sbReady=false;return false;}
+}
+
+function syncIndicator(type,msg){
+  const el=document.getElementById('sync-indicator');if(!el)return;
+  el.textContent=msg;el.className='show sync-'+type;
+  clearTimeout(window._syncIndTimer);
+  if(type==='ok'||type==='live')window._syncIndTimer=setTimeout(()=>el.classList.remove('show'),3000);
+}
+
+// Write full profile state to Supabase (upsert)
+async function sbPersist(pid,stateObj){
+  if(!_sb||!_sbReady||!pid)return;
+  syncIndicator('ing','SYNCING…');
+  try{
+    const {error}=await _sb.from('profile_state').upsert(
+      {profile_id:pid, state_json:stateObj, updated_at:new Date().toISOString()},
+      {onConflict:'profile_id'}
+    );
+    if(error){syncIndicator('err','SYNC ERR');console.warn('sbPersist:',error);}
+    else syncIndicator('ok','SYNCED ✓');
+  }catch(e){syncIndicator('err','SYNC ERR');console.warn('sbPersist ex:',e);}
+}
+
+// Write profiles list to Supabase
+async function sbPersistProfiles(list){
+  if(!_sb||!_sbReady)return;
+  try{
+    await _sb.from('profile_list').upsert(
+      {id:'global',profiles:list,updated_at:new Date().toISOString()},
+      {onConflict:'id'}
+    );
+  }catch(e){console.warn('sbPersistProfiles:',e);}
+}
+
+// Read profile state from Supabase
+async function sbHydrate(pid){
+  if(!_sb||!_sbReady||!pid)return null;
+  try{
+    const {data,error}=await _sb.from('profile_state').select('state_json').eq('profile_id',pid).single();
+    if(error||!data)return null;
+    return data.state_json;
+  }catch(e){return null;}
+}
+
+// Read profiles list from Supabase
+async function sbLoadProfiles(){
+  if(!_sb||!_sbReady)return null;
+  try{
+    const {data,error}=await _sb.from('profile_list').select('profiles').eq('id','global').single();
+    if(error||!data)return null;
+    return data.profiles;
+  }catch(e){return null;}
+}
+
+// Delete profile state from Supabase
+async function sbDeleteProfile(pid){
+  if(!_sb||!_sbReady)return;
+  try{await _sb.from('profile_state').delete().eq('profile_id',pid);}catch(e){}
+}
+
+// Subscribe to realtime changes for active profile
+function sbSubscribe(pid){
+  if(!_sb||!_sbReady||!pid)return;
+  sbUnsubscribe();
+  _sbRealtime=_sb.channel('profile_'+pid)
+    .on('postgres_changes',
+      {event:'UPDATE',schema:'public',table:'profile_state',filter:'profile_id=eq.'+pid},
+      (payload)=>{
+        // Another client updated this profile — reload state if not currently persisting
+        if(_pendingSync)return;
+        const remote=payload.new?.state_json;
+        if(!remote)return;
+        syncIndicator('live','↓ LIVE UPDATE');
+        applyState(remote);
+        render();
+      }
+    ).subscribe();
+}
+function sbUnsubscribe(){
+  if(_sbRealtime){try{_sb.removeChannel(_sbRealtime);}catch(e){}}_sbRealtime=null;
+}
 
 // ─── PROFILE SYSTEM ───────────────────────────────────────────────────────────
 function profileStateKey(pid){return'jormund_profile_'+pid+'_state';}
 function loadProfileList(){try{return JSON.parse(localStorage.getItem(PROFILE_LIST_KEY)||'[]');}catch(e){return[];}}
-function saveProfileList(list){try{localStorage.setItem(PROFILE_LIST_KEY,JSON.stringify(list));}catch(e){}}
+function saveProfileList(list){
+  try{localStorage.setItem(PROFILE_LIST_KEY,JSON.stringify(list));}catch(e){}
+  sbPersistProfiles(list);
+}
 function getActiveProfileId(){return localStorage.getItem(ACTIVE_PROFILE_KEY)||null;}
 function setActiveProfileId(pid){localStorage.setItem(ACTIVE_PROFILE_KEY,pid);}
 function createProfile(name){
@@ -208,6 +337,7 @@ function createProfile(name){
 function deleteProfile(pid){
   const list=loadProfileList().filter(p=>p.id!==pid);saveProfileList(list);
   try{localStorage.removeItem(profileStateKey(pid));}catch(e){}
+  sbDeleteProfile(pid);
 }
 function renameProfile(pid,newName){
   const list=loadProfileList();const p=list.find(x=>x.id===pid);if(p)p.name=newName.trim();saveProfileList(list);
@@ -218,7 +348,9 @@ function getProfileName(pid){
 
 // ─── STATE ────────────────────────────────────────────────────────────────────
 function defBroker(id){
-  return{id,capital:100,initialCapital:100,asset:'',payout:92,
+  return{id,enabled:true,capital:0,initialCapital:0,asset:'',payout:92,
+    mgCustomEnabled:false,
+    mgNormalCustom:[],
     sessions:[],blocks:[],trades:[],tickets:[],
     activeSessionId:null,activeBlockId:null,
     blockMG:{level:0,accLoss:0},
@@ -226,6 +358,11 @@ function defBroker(id){
     dailyTarget:66.67};
 }
 let G={direction:'CALL',payoutDefault:92,dailyTarget:200,
+  useRecoveryTickets:true,
+  blockCooldownMinutes:5,
+  cooldownUntil:null,
+  blockCooldownMinutes:5,
+  cooldownUntil:null,
   activeDayId:null,days:[],capitalHistory:[],
   _view:'register',_histTab:'ledger',
   _lf:{broker:'ALL',result:'ALL',mode:'ALL'},
@@ -248,43 +385,186 @@ const bABlock=id=>{const br=b(id);return br.blocks.find(bl=>bl.id===br.activeBlo
 const bPendTkts=id=>b(id).tickets.filter(t=>t.status==='PENDING');
 const bBTrades=(id,blockId)=>b(id).trades.filter(t=>t.blockId===blockId);
 const totalCap=()=>BIDS.reduce((s,id)=>s+bCap(id),0);
-const totalIni=()=>BIDS.reduce((s,id)=>s+(b(id).initialCapital||b(id).capital),0);
+const totalIni=()=>BIDS.reduce((s,id)=>s+(typeof b(id).initialCapital==='number'?b(id).initialCapital:0),0);
 const totalPnl=()=>+(totalCap()-totalIni()).toFixed(2);
 const allTrades=()=>BIDS.flatMap(id=>b(id).trades);
 const allTkts=()=>BIDS.flatMap(id=>b(id).tickets);
+function mgSeqForBroker(id,mode){
+  const br=b(id);
+
+  if(br && br.mgCustomEnabled){
+    return Array.isArray(br.mgNormalCustom) && br.mgNormalCustom.length
+      ? br.mgNormalCustom
+      : MG_N;
+  }
+
+  if(mode==='normal') return MG_N;
+  if(mode==='recovery') return MG_R;
+  if(mode==='full') return MG_FULL;
+
+  return MG_N;
+}
+
+function parseMGInput(raw){
+  if(!raw || !raw.trim()) return null;
+
+  const arr=raw.split(',')
+    .map(x=>parseFloat(x.trim()))
+    .filter(x=>!Number.isNaN(x));
+
+  if(!arr.length) return null;
+  if(arr.some(x=>x<=0)) return null;
+
+  return arr;
+}
+
+function cooldownRemainingMs(){
+  if(!G.cooldownUntil)return 0;
+  return Math.max(0, Number(G.cooldownUntil) - Date.now());
+}
+
+function isCooldownActive(){
+  return cooldownRemainingMs() > 0;
+}
+
+function isCooldownLocked(){
+  return G.cooldownUntil !== null && typeof G.cooldownUntil !== 'undefined';
+}
+
+function cooldownNeedsContinue(){
+  return isCooldownLocked() && cooldownRemainingMs() <= 0;
+}
+
+function continueAfterCooldown(){
+  G.cooldownUntil=null;
+  persist();
+  render();
+  toast('✓ GLOBAL COOLDOWN COMPLETADO — operación habilitada','g');
+}
+
+function cooldownText(){
+  const ms=cooldownRemainingMs();
+  if(ms<=0)return '00:00';
+  const total=Math.ceil(ms/1000);
+  const m=Math.floor(total/60);
+  const s=total%60;
+  return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
+}
+
+function startGlobalCooldown(){
+  const mins=Number(G.blockCooldownMinutes)||5;
+  G.cooldownUntil=Date.now()+(mins*60*1000);
+}
+
+function clearExpiredCooldown(){
+  if(G.cooldownUntil && cooldownRemainingMs()<=0){
+    G.cooldownUntil=null;
+  }
+}
+
+function saveBrokerMG(id){
+  const br=b(id);if(!br)return;
+
+  const enabled=document.getElementById('mg-custom-enabled-'+id)?.checked || false;
+  const seq=parseMGInput(document.getElementById('mg-normal-'+id)?.value || '');
+
+  if(enabled && !seq){
+    toast('MG inválido en '+BR_CFG[id].name,'re');
+    return;
+  }
+
+  br.mgCustomEnabled=enabled;
+  br.mgNormalCustom=seq || [];
+
+  br.blockMG={level:0,accLoss:0};
+
+  if(enabled){
+    br.recState={active:false,ticketIds:[],curIdx:0,level:0};
+  }
+
+  persist();
+  render();
+
+  toast('✓ CUSTOM MG '+BR_CFG[id].name+' '+(enabled?'ACTIVO':'DESACTIVADO'),enabled?'go':'g');
+}
 
 // ─── PERSIST / HYDRATE ───────────────────────────────────────────────────────
+function stateSnapshot(){
+  return{
+    G:{direction:G.direction,payoutDefault:G.payoutDefault,dailyTarget:G.dailyTarget,
+       useRecoveryTickets:G.useRecoveryTickets,
+       blockCooldownMinutes:G.blockCooldownMinutes,
+       cooldownUntil:G.cooldownUntil,
+       activeDayId:G.activeDayId,days:G.days,capitalHistory:G.capitalHistory,
+       _view:G._view,_histTab:G._histTab,_lf:G._lf,_tree:G._tree},
+    BS};
+}
+function applyState(d){
+  if(d.G)Object.assign(G,d.G);
+  if(d.BS)BIDS.forEach(id=>{if(d.BS[id])BS[id]=Object.assign(defBroker(id),d.BS[id])});
+  G._lf=G._lf||{broker:'ALL',result:'ALL',mode:'ALL'};G._tree=G._tree||{};
+}
+
 function persist(){
   if(!_activeProfileId)return;
-  try{
-    localStorage.setItem(profileStateKey(_activeProfileId),JSON.stringify({
-      G:{direction:G.direction,payoutDefault:G.payoutDefault,dailyTarget:G.dailyTarget,
-         activeDayId:G.activeDayId,days:G.days,capitalHistory:G.capitalHistory,
-         _view:G._view,_histTab:G._histTab,_lf:G._lf,_tree:G._tree},
-      BS}));
-  }catch(e){}
+  const snap=stateSnapshot();
+  // 1. localStorage (immediate, always)
+  try{localStorage.setItem(profileStateKey(_activeProfileId),JSON.stringify(snap));}catch(e){}
+  // 2. Supabase (debounced 600ms to batch rapid clicks)
+  _pendingSync=true;
+  clearTimeout(_syncTimer);
+  _syncTimer=setTimeout(async()=>{
+    await sbPersist(_activeProfileId,snap);
+    _pendingSync=false;
+  },600);
 }
-function hydrate(){
+
+async function hydrate(){
   if(!_activeProfileId){G._ready=true;return;}
-  try{
-    const r=localStorage.getItem(profileStateKey(_activeProfileId));
-    if(r){const d=JSON.parse(r);
-      if(d.G)Object.assign(G,d.G);
-      if(d.BS)BIDS.forEach(id=>{if(d.BS[id])BS[id]=Object.assign(defBroker(id),d.BS[id])});
+  // Try Supabase first (most up-to-date)
+  let loaded=false;
+  if(_sbReady){
+    const remote=await sbHydrate(_activeProfileId);
+    if(remote){applyState(remote);loaded=true;
+      // Also update localStorage cache
+      try{localStorage.setItem(profileStateKey(_activeProfileId),JSON.stringify(remote));}catch(e){}
     }
-  }catch(e){}
-  G._ready=true;G._lf=G._lf||{broker:'ALL',result:'ALL',mode:'ALL'};G._tree=G._tree||{};
+  }
+  // Fallback to localStorage
+  if(!loaded){
+    try{
+      const r=localStorage.getItem(profileStateKey(_activeProfileId));
+      if(r){const d=JSON.parse(r);applyState(d);}
+    }catch(e){}
+  }
+  G._ready=true;
 }
-function loadProfile(pid){
+
+async function loadProfile(pid){
   _activeProfileId=pid;setActiveProfileId(pid);
-  // reset state
-  Object.assign(G,{direction:'CALL',payoutDefault:92,dailyTarget:200,activeDayId:null,
+  Object.assign(G,{direction:'CALL',payoutDefault:92,dailyTarget:200,useRecoveryTickets:true,activeDayId:null,
     days:[],capitalHistory:[],_view:'register',_histTab:'ledger',
     _lf:{broker:'ALL',result:'ALL',mode:'ALL'},_tree:{},_ready:false});
   BS={b1:defBroker('b1'),b2:defBroker('b2'),b3:defBroker('b3')};
-  hydrate();
+  // Load local first, immediately
+  try{
+    const r=localStorage.getItem(profileStateKey(pid));
+    if(r){const d=JSON.parse(r);applyState(d);}
+  }catch(e){}
+  validateState();
+  G._ready=true;
   document.getElementById('profile-overlay').style.display='none';
-  render();
+  safeRender();
+  // Then try Supabase in background
+  if(_sbReady){
+    try{
+      const remote=await sbHydrate(pid);
+      if(remote){applyState(remote);validateState();
+        localStorage.setItem(profileStateKey(pid),JSON.stringify(remote));
+        safeRender();}
+    }catch(e){}
+  }
+  sbSubscribe(pid);
 }
 
 // ─── DAY ──────────────────────────────────────────────────────────────────────
@@ -306,7 +586,7 @@ function openDay(){
   G.capitalHistory.push({date:day.date,time:nowT(),capital:cap,note:'DAY '+day.num+' OPEN',dayNum:day.num});
   BIDS.forEach(id=>{
     const pend=bPendTkts(id);
-    if(pend.length){BS[id].recState={active:true,ticketIds:pend.map(t=>t.id),curIdx:0,level:0};pend[0].status='ACTIVE';}
+    if(G.useRecoveryTickets&&pend.length){BS[id].recState={active:true,ticketIds:pend.map(t=>t.id),curIdx:0,level:0};pend[0].status='ACTIVE';}
     else BS[id].recState={active:false,ticketIds:[],curIdx:0,level:0};
   });
   persist();render();
@@ -314,7 +594,7 @@ function openDay(){
 function closeDay(){
   const day=aDay();if(!day)return;
   if(BIDS.some(id=>BS[id].activeSessionId)){toast('Cierra todas las sesiones primero','am');return}
-  if(BIDS.some(id=>BS[id].recState.active)){toast('Termina todos los recoveries','am');return}
+  if(G.useRecoveryTickets&&BIDS.some(id=>BS[id].recState.active)){toast('Termina todos los recoveries','am');return}
   day.status='CLOSED';day.closeTime=nowT();day.capitalEnd=totalCap();G.activeDayId=null;
   persist();render();
 }
@@ -366,8 +646,9 @@ function regRecTrade(id,result){
 // ─── SESSION ──────────────────────────────────────────────────────────────────
 function openSession(id){
   const day=aDay();const br=b(id);
+  if(!br.enabled){toast(BR_CFG[id].name+' está DISABLED','am');return;}
   if(!day||br.activeSessionId)return;
-  if(br.recState.active){toast('Termina recovery en '+BR_CFG[id].name+' primero','am');return}
+  if(G.useRecoveryTickets&&br.recState.active){toast('Termina recovery en '+BR_CFG[id].name+' primero','am');return}
   const ae=document.getElementById('sess-asset-'+id);
   const asset=(ae?ae.value.trim().toUpperCase():br.asset)||br.asset||'';
   const cap=bCap(id);
@@ -386,7 +667,12 @@ function closeSession(id){
 
 // ─── BLOCK ────────────────────────────────────────────────────────────────────
 function openBlock(id){
-  const br=b(id);const sess=bASess(id);if(!sess||br.activeBlockId)return;
+  if(isCooldownLocked()){
+  toast(cooldownNeedsContinue()?'Presiona CONTINUE para habilitar operación':'GLOBAL COOLDOWN ACTIVE — '+cooldownText(),'am');
+  return;
+}
+  const br=b(id);if(!br.enabled){toast(BR_CFG[id].name+' está DISABLED','am');return;}
+  const sess=bASess(id);if(!sess||br.activeBlockId)return;
   const te=document.getElementById('blk-target-'+id);
   const pTarget=parseFloat(te?te.value:20)||20;
   const cap=bCap(id);
@@ -404,24 +690,40 @@ function closeBlock(id){
   block.roi=block.capitalIni?+(block.profit/block.capitalIni*100).toFixed(2):0;
   block.status='CLOSED';br.activeBlockId=null;br.blockMG={level:0,accLoss:0};
   const sess=bASess(id);if(sess)sess.capitalFin=bCap(id);
+
+  const anyActiveBlock=BIDS.some(bid=>BS[bid].activeBlockId);
+  if(!anyActiveBlock){
+    startGlobalCooldown();
+    toast('GLOBAL COOLDOWN INICIADO — '+cooldownText(),'go');
+  }
+
   persist();render();
 }
 
 // ─── TRADE ────────────────────────────────────────────────────────────────────
 function regTrade(id,result){
-  const br=b(id);const block=bABlock(id);if(!block)return;
+  if(isCooldownLocked()){
+  toast(cooldownNeedsContinue()?'Presiona CONTINUE para habilitar operación':'GLOBAL COOLDOWN ACTIVE — '+cooldownText(),'am');
+  return;
+}
+  const br=b(id);if(!br.enabled){toast(BR_CFG[id].name+' está DISABLED','am');return;}
+  const block=bABlock(id);if(!block)return;
+  const useRec=G.useRecoveryTickets && !br.mgCustomEnabled;
+  const mgSeq=br.mgCustomEnabled?mgSeqForBroker(id,'normal'):(useRec?MG_N:MG_FULL);
   const stEl=document.getElementById('stake-'+id);
-  const amount=parseFloat(stEl?stEl.value:MG_N[br.blockMG.level])||MG_N[br.blockMG.level];
+  const sugAmt=mgSeq[br.blockMG.level]||mgSeq[mgSeq.length-1];
+  const amount=parseFloat(stEl?stEl.value:sugAmt)||sugAmt;
   const asEl=document.getElementById('asset-'+id);
   const asset=(asEl?asEl.value.toUpperCase():br.asset)||br.asset||'—';
   if(asset!=='—')br.asset=asset;
   const py=br.payout/100;
   const profit=result==='WIN'?+(amount*py).toFixed(2):result==='LOSS'?-amount:0;
   const newCap=+(bCap(id)+profit).toFixed(2);
+  const mgMode=useRec?'normal':'full_martingale';
   const trade={id:uid(),brokerId:id,dayId:G.activeDayId,sessionId:br.activeSessionId,blockId:br.activeBlockId,
     tradeNum:block.tradeIds.length+1,time:nowT(),date:todayD(),
     asset,direction:G.direction,amount,payout:br.payout,
-    mgMode:'normal',mgLevel:br.blockMG.level,result,profit,capitalAfter:newCap,ticketId:null,isRecovery:false};
+    mgMode,mgLevel:br.blockMG.level,result,profit,capitalAfter:newCap,ticketId:null,isRecovery:false};
   br.trades.push(trade);block.tradeIds.push(trade.id);
   block.capitalFin=newCap;block.profit=+(newCap-block.capitalIni).toFixed(2);
   const sess=bASess(id);if(sess)sess.capitalFin=newCap;
@@ -431,24 +733,66 @@ function regTrade(id,result){
     block.cyclesCompleted++;br.blockMG={level:0,accLoss:0};
   }else if(result==='LOSS'){
     const nAcc=+(br.blockMG.accLoss+amount).toFixed(2);
-    if(br.blockMG.level<3){br.blockMG.level++;br.blockMG.accLoss=nAcc;}
+    const maxLevel=mgSeq.length-1;
+    if(br.blockMG.level<maxLevel){br.blockMG.level++;br.blockMG.accLoss=nAcc;}
     else{
-      const tk={id:'TKT-'+String(br.tickets.length+1).padStart(3,'0'),num:br.tickets.length+1,
-        brokerId:id,originDate:todayD(),originDayId:G.activeDayId,originSessionId:br.activeSessionId,
-        originBlockId:br.activeBlockId,originTradeId:trade.id,accLoss:nAcc,
-        status:'PENDING',level:0,tradeIds:[],createdAt:nowT()};
-      br.tickets.push(tk);block.ticketsGenerated.push(tk.id);trade.ticketId=tk.id;
+      if(br.mgCustomEnabled){
+        toast('CUSTOM MG '+BR_CFG[id].name+' — secuencia reiniciada','go');
+      }else if(useRec){
+        // Generate recovery ticket
+        const tk={id:'TKT-'+String(br.tickets.length+1).padStart(3,'0'),num:br.tickets.length+1,
+          brokerId:id,originDate:todayD(),originDayId:G.activeDayId,originSessionId:br.activeSessionId,
+          originBlockId:br.activeBlockId,originTradeId:trade.id,accLoss:nAcc,
+          status:'PENDING',level:0,tradeIds:[],createdAt:nowT()};
+        br.tickets.push(tk);block.ticketsGenerated.push(tk.id);trade.ticketId=tk.id;
+        toast('⚠ '+tk.id+' generado en '+BR_CFG[id].name,'am');
+      }else{
+        // Full martingale: structural loss, reset to 0
+        toast('⚠ STRUCTURAL LOSS '+BR_CFG[id].name+' — secuencia reiniciada','re');
+      }
       br.blockMG={level:0,accLoss:0};block.cyclesCompleted++;
-      toast('⚠ '+tk.id+' generado en '+BR_CFG[id].name,'am');
     }
   }
+  // DRAW: no change to MG level
   if((block.cycleAccum||0)>=block.profitTarget&&result!=='DRAW')
     toast('✓ TARGET alcanzado en '+BR_CFG[id].name+' — Considera cerrar bloque','g');
-  if(stEl)stEl.value=MG_N[br.blockMG.level];
+  if(stEl)stEl.value=mgSeq[br.blockMG.level]||mgSeq[mgSeq.length-1];
   persist();render();
 }
 
 // ─── UI HELPERS ───────────────────────────────────────────────────────────────
+function setUseRecovery(val){
+  G.useRecoveryTickets=val;
+
+  // Si se desactiva, no se borran ni se modifican tickets existentes.
+  // Solo se evita crear nuevos tickets y se detiene el modo recovery automático.
+  if(!val){
+    BIDS.forEach(id=>{
+      BS[id].recState={active:false,ticketIds:[],curIdx:0,level:0};
+    });
+  }
+
+  persist();
+  render();
+  toast('Recovery Ticket System: '+(val?'ENABLED':'DISABLED'),val?'g':'am');
+}
+function setBrokerEnabled(id,val){
+  const br=BS[id];
+  if(!br)return;
+
+  br.enabled=val;
+
+  if(!val){
+    br.activeSessionId=null;
+    br.activeBlockId=null;
+    br.recState={active:false,ticketIds:[],curIdx:0,level:0};
+  }
+
+  persist();
+  render();
+
+  toast(BR_CFG[id].name+' '+(val?'ENABLED':'DISABLED'),val?'g':'am');
+}
 function setView(v){G._view=v;persist();render()}
 function setHistTab(t){G._histTab=t;persist();render()}
 function toggleTree(key){G._tree[key]=!G._tree[key];persist();render()}
@@ -464,10 +808,10 @@ function toast(msg,type='g'){
 }
 function confirmReset(){
   if(!confirm('¿REINICIAR PERFIL COMPLETO? Irreversible.'))return;
-  Object.assign(G,{direction:'CALL',payoutDefault:92,dailyTarget:200,activeDayId:null,
+  Object.assign(G,{direction:'CALL',payoutDefault:92,dailyTarget:200,useRecoveryTickets:true,activeDayId:null,
     days:[],capitalHistory:[],_view:'register',_histTab:'ledger',_lf:{broker:'ALL',result:'ALL',mode:'ALL'},_tree:{},_ready:true});
   BS={b1:defBroker('b1'),b2:defBroker('b2'),b3:defBroker('b3')};
-  persist();render();
+  persist();safeRender();
 }
 
 // ─── RENDER: HEADER ───────────────────────────────────────────────────────────
@@ -508,6 +852,8 @@ function rNav(){
 
 // ─── RENDER: GLOBAL CONTROL ───────────────────────────────────────────────────
 function rGlobalControl(){
+  clearExpiredCooldown();
+  const cdActive=isCooldownActive();
   const day=aDay();
   const dayPnl=day?+(totalCap()-day.capitalStart).toFixed(2):0;
   const prog=G.dailyTarget>0?Math.max(0,dayPnl/G.dailyTarget*100):0;
@@ -576,9 +922,12 @@ function rBrokerCard(id){
   const br=b(id);const cfg=BR_CFG[id];const day=aDay();
   const sess=bASess(id);const block=bABlock(id);
   const cap=bCap(id);
+  const capDisplay=br.enabled?fmt(cap):'--.--';
   const sessPnl=sess?+(cap-sess.capitalIni).toFixed(2):0;
   const mgLvl=br.blockMG.level;
-  const recActive=br.recState.active;
+  const recActive=br.recState.active && !br.mgCustomEnabled; // custom MG no ejecuta recovery
+  const mgSeq=br.mgCustomEnabled?mgSeqForBroker(id,'normal'):(G.useRecoveryTickets?MG_N:MG_FULL);
+  const sugStake=mgSeq[Math.min(mgLvl,mgSeq.length-1)];
   const ca=block?+(block.cycleAccum||0).toFixed(2):0;
   const blockPnl=block?block.profit:0;
   const blockRoi=block&&block.capitalIni?+(blockPnl/block.capitalIni*100).toFixed(2):0;
@@ -601,14 +950,14 @@ function rBrokerCard(id){
       <div><div class="br-label">STAKE ACTUAL</div>
         <div style="display:flex;align-items:center;gap:2px">
           <span class="d2" style="flex-shrink:0">$</span>
-          <input id="stake-${id}" type="number" step="0.01" min="0.01" value="${block?MG_N[mgLvl]:1}" style="height:26px;font-size:10px"></div></div>
+          <input id="stake-${id}" type="number" step="0.01" min="0.01" value="${block?sugStake:1}" style="height:26px;font-size:10px"></div></div>
       <div><div class="br-label">PAYOUT %</div>
         <input type="number" id="payout-${id}" value="${br.payout}" step="1" min="50" max="100" style="height:26px;font-size:10px" onchange="BS['${id}'].payout=parseInt(this.value);persist()"></div>
     </div>
     <div class="br-op-row" style="margin-top:6px">
-      <div><div class="br-label">BALANCE</div><div style="font-size:13px;font-weight:500;color:${cfg.color}">${fmt(cap)}</div></div>
+      <div><div class="br-label">BALANCE</div><div style="font-size:13px;font-weight:500;color:${cfg.color}">${capDisplay}</div></div>
       <div><div class="br-label">P&L SESIÓN</div><div class="${sessPnl>=0?'g':'re'}" style="font-size:13px;font-weight:500">${sess?fmtS(sessPnl):'—'}</div></div>
-      <div><div class="br-label">MG LEVEL</div><div style="font-size:13px">${mgLvl+1} / 7</div></div>
+      <div><div class="br-label">MG LEVEL</div><div style="font-size:13px">${mgLvl+1} / ${mgSeq.length}</div></div>
     </div>`;
 
   // ── BLOCK INFO
@@ -625,7 +974,17 @@ function rBrokerCard(id){
     </div>`:'';
 
   // ── MG BAR
-  const mgBar=`
+  const mgBar=br.mgCustomEnabled?`
+    <div class="br-section-title" style="margin-top:7px">CUSTOM MARTINGALE <span class="d2" style="font-size:7px;letter-spacing:0">${mgSeq.join('→')}</span></div>
+    <div class="mg-row">
+      ${mgSeq.map((v,i)=>{
+        let cls='mg-n';
+        if(block){if(i<mgLvl)cls+=' done';else if(i===mgLvl)cls+=' cur';}
+        const isAct=block&&i===mgLvl;
+        return`<div class="${cls}">${isAct?`<span class="mg-sub" style="color:#2ecc71">ACT</span>`:''}$${v}</div>${i<mgSeq.length-1?'<span class="mg-sep">›</span>':''}`;
+      }).join('')}
+    </div>`
+  :G.useRecoveryTickets?`
     <div class="br-section-title" style="margin-top:7px">MARTINGALE SEQUENCE <span class="d2" style="font-size:7px;letter-spacing:0">NORMAL: 1-2-5-11 &nbsp;|&nbsp; RECOVERY: 23-50-104</span></div>
     <div class="mg-row">
       ${MG_N.map((v,i)=>{
@@ -640,6 +999,16 @@ function rBrokerCard(id){
         if(recActive){if(i<br.recState.level)cls='mg-n rdone';else if(i===br.recState.level)cls='mg-n rcur';}
         const isAct=recActive&&i===br.recState.level;
         return`<div class="${cls}">${isAct?`<span class="mg-sub" style="color:#e67e22">ACTUAL</span>`:''}$${v}</div>${i<2?'<span class="mg-sep">›</span>':''}`;
+      }).join('')}
+    </div>`
+  :`
+    <div class="br-section-title" style="margin-top:7px">FULL MARTINGALE <span class="d2" style="font-size:7px;letter-spacing:0">1→2→5→11→23→50→104</span></div>
+    <div class="mg-row">
+      ${MG_FULL.map((v,i)=>{
+        let cls='mg-n';
+        if(block){if(i<mgLvl)cls+=' done';else if(i===mgLvl)cls+=' cur';}
+        const isAct=block&&i===mgLvl;
+        return`<div class="${cls}">${isAct?`<span class="mg-sub" style="color:#2ecc71">ACT</span>`:''}$${v}</div>${i<6?'<span class="mg-sep">›</span>':''}`;
       }).join('')}
     </div>`;
 
@@ -719,7 +1088,7 @@ function rBrokerCard(id){
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         ${blockCtrl}
-        <span class="badge" style="border-color:${cfg.border};color:${cfg.color};font-size:8px">${cfg.label}</span>
+        <span class="badge" style="border-color:${br.enabled?cfg.border:'#222'};color:${br.enabled?cfg.color:'#444'};font-size:8px">${br.enabled?cfg.label:'DISABLED'}</span>
       </div>
     </div>
     <div class="br-body">
@@ -839,7 +1208,7 @@ function rDailyTarget(){
   <div class="broker-targets">
     ${BIDS.map((id,i)=>{
       const cfg=BR_CFG[id];const br=b(id);const cap=bCap(id);
-      const bIni=br.initialCapital||br.capital;
+      const bIni=typeof br.initialCapital==='number'?br.initialCapital:0;
       const bPnl=day?+(cap-bIni).toFixed(2):0;
       const bProg=br.dailyTarget>0?bPnl/br.dailyTarget*100:0;
       const bCl=bProg>=100?'#2ecc71':bProg>=50?'#f1c40f':'#e67e22';
@@ -889,7 +1258,14 @@ function rHistory(){
   let filtered=allTrades();
   if(lf.broker!=='ALL')filtered=filtered.filter(t=>t.brokerId===lf.broker);
   if(lf.result!=='ALL')filtered=filtered.filter(t=>t.result===lf.result);
-  if(lf.mode!=='ALL')filtered=filtered.filter(t=>lf.mode==='REC'?t.isRecovery:!t.isRecovery);
+  if(lf.mode!=='ALL'){
+  filtered=filtered.filter(t=>{
+    if(lf.mode==='REC') return t.isRecovery || t.mgMode==='recovery';
+    if(lf.mode==='FULL') return t.mgMode==='full_martingale';
+    if(lf.mode==='NORM') return !t.isRecovery && t.mgMode!=='full_martingale';
+    return true;
+  });
+}
   const ledger=filtered.slice().reverse();
 
   const ledgerHtml=`
@@ -909,6 +1285,7 @@ function rHistory(){
         <option value="ALL" ${lf.mode==='ALL'?'selected':''}>TODO MODO</option>
         <option value="NORM" ${lf.mode==='NORM'?'selected':''}>NORMAL</option>
         <option value="REC" ${lf.mode==='REC'?'selected':''}>RECOVERY</option>
+        <option value="FULL" ${lf.mode==='FULL'?'selected':''}>FULL MG</option>
       </select>
       <span class="d2" style="font-size:9px">${ledger.length} trades</span>
     </div>
@@ -925,7 +1302,7 @@ function rHistory(){
         const blk2=br2.blocks.find(bl=>bl.id===t.blockId);
         const dayN=G.days.find(d=>d.id===t.dayId);
         const pc=t.profit>0?'g':t.profit<0?'re':'go';
-        const lvLbl=t.mgMode==='recovery'?`REC L${t.mgLevel+1} $${MG_R[t.mgLevel]}`:`N${t.mgLevel+1} $${MG_N[t.mgLevel]}`;
+        const lvLbl=`L${t.mgLevel+1} $${Number(t.amount).toFixed(2)}`;
         const tp=t.result==='WIN'?`+$${(t.amount*(t.payout/100)).toFixed(2)}`:t.result==='LOSS'?`-$${t.amount.toFixed(2)}`:'$0.00';
         return`<tr>
           <td class="d2">${t.tradeNum}</td>
@@ -943,7 +1320,7 @@ function rHistory(){
           <td class="${pc}" style="font-weight:500">${tp}</td>
           <td>${fmt(t.capitalAfter)}</td>
           <td class="d2">${lvLbl}</td>
-          <td class="${t.isRecovery?'am':'d2'}">${t.mgMode.toUpperCase()}</td>
+          <td class="${t.isRecovery?'am':t.mgMode==='full_martingale'?'go':'d2'}">${t.mgMode==='full_martingale'?'FULL_MG':t.mgMode.toUpperCase()}</td>
           <td class="d2">${t.ticketId||'—'}</td>
         </tr>`;
       }).join('')}</tbody></table></div>`
@@ -1071,7 +1448,7 @@ function rHistory(){
   // ── BROKER SUMMARIES
   const brokerSummaries=BIDS.map(id=>{
     const cfg=BR_CFG[id];const br=b(id);const cap=bCap(id);
-    const bIni=br.initialCapital||br.capital;
+    const bIni=typeof br.initialCapital==='number'?br.initialCapital:0;
     const pnl2=+(cap-bIni).toFixed(2);const pnlPct2=bIni?+(pnl2/bIni*100).toFixed(2):0;
     const bTrades2=br.trades.filter(t=>t.result==='WIN'||t.result==='LOSS');
     const bWins=bTrades2.filter(t=>t.result==='WIN').length;
@@ -1128,7 +1505,7 @@ function exportXLSX(){
   allBlks.forEach(bl=>{const sess2=b(bl.brokerId).sessions.find(s=>s.id===bl.sessionId);const roi=bl.roi||(bl.capitalIni?+(bl.profit/bl.capitalIni*100).toFixed(2):0);s2.push([BR_CFG[bl.brokerId]?.name||bl.brokerId,'B'+bl.num,sess2?'S'+sess2.num:'?',bl.openTime,bl.closeTime||'OPEN',bl.capitalIni,bl.capitalFin,bl.profit,roi+'%',bl.cyclesCompleted,bl.tradeIds.length,bl.ticketsGenerated.length,bl.status]);});
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(s2),'BLOQUES');
   const s3=[['#','BROKER','FECHA','HORA','DÍA','SESS','BLOQUE','ASSET','DIR','STAKE','PAYOUT','RES','P&L','CAPITAL','MG NIVEL','MODO','TICKET','RECOVERY']];
-  allTrades().forEach((t,i)=>{const cfg=BR_CFG[t.brokerId]||{name:'?'};const br2=b(t.brokerId);const sess2=br2.sessions.find(s=>s.id===t.sessionId);const blk2=br2.blocks.find(bl=>bl.id===t.blockId);const dayN=G.days.find(d=>d.id===t.dayId);const lvl=t.mgMode==='recovery'?'REC L'+(t.mgLevel+1)+' $'+MG_R[t.mgLevel]:'N'+(t.mgLevel+1)+' $'+MG_N[t.mgLevel];s3.push([i+1,cfg.name,t.date,t.time,dayN?'D'+dayN.num:'?',sess2?'S'+sess2.num:'REC',blk2?'B'+blk2.num:t.isRecovery?'REC':'?',t.asset,t.direction,t.amount,t.payout+'%',t.result,t.profit,t.capitalAfter,lvl,t.mgMode.toUpperCase(),t.ticketId||'',t.isRecovery?'YES':'NO']);});
+  allTrades().forEach((t,i)=>{const cfg=BR_CFG[t.brokerId]||{name:'?'};const br2=b(t.brokerId);const sess2=br2.sessions.find(s=>s.id===t.sessionId);const blk2=br2.blocks.find(bl=>bl.id===t.blockId);const dayN=G.days.find(d=>d.id===t.dayId);const lvl='L'+(t.mgLevel+1)+' $'+Number(t.amount).toFixed(2);s3.push([i+1,cfg.name,t.date,t.time,dayN?'D'+dayN.num:'?',sess2?'S'+sess2.num:'REC',blk2?'B'+blk2.num:t.isRecovery?'REC':'?',t.asset,t.direction,t.amount,t.payout+'%',t.result,t.profit,t.capitalAfter,lvl,t.mgMode==='full_martingale'?'FULL_MG':t.mgMode.toUpperCase(),t.ticketId||'',t.isRecovery?'YES':'NO']);});
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(s3),'TRADES');
   const s4=[['BROKER','ID','FECHA','LOSS ACUM','STATUS','NIVEL ACT','TRADES REC']];
   allTkts().forEach(t=>{const cfg=BR_CFG[t.brokerId]||{name:'?'};s4.push([cfg.name,t.id,t.originDate,'-$'+Math.abs(t.accLoss).toFixed(2),t.status,'$'+MG_R[Math.min(t.level||0,2)],t.tradeIds.length]);});
@@ -1139,14 +1516,118 @@ function exportXLSX(){
   XLSX.writeFile(wb,'JORMUND_MULTI_'+todayD()+'.xlsx');
 }
 
-// ─── RENDER: SETTINGS ────────────────────────────────────────────────────────
+// ─── TICKET MANAGEMENT ───────────────────────────────────────────────────────
+function markTicketResolved(brokerId,ticketId){
+  const br=b(brokerId);if(!br)return;
+  const tk=br.tickets.find(t=>t.id===ticketId);if(!tk)return;
+  tk.status='RESOLVED';
+  // Clean recState if this ticket was active
+  if(br.recState.active&&br.recState.ticketIds.includes(ticketId)){
+    br.recState={active:false,ticketIds:[],curIdx:0,level:0};
+  }
+  persist();render();
+  toast('✓ '+ticketId+' marcado como RESOLVED','g');
+}
+
+function markTicketFailed(brokerId,ticketId){
+  const br=b(brokerId);if(!br)return;
+  const tk=br.tickets.find(t=>t.id===ticketId);if(!tk)return;
+  tk.status='FAILED';
+  if(br.recState.active&&br.recState.ticketIds.includes(ticketId)){
+    br.recState={active:false,ticketIds:[],curIdx:0,level:0};
+  }
+  persist();render();
+  toast('⚠ '+ticketId+' marcado como FAILED','re');
+}
+
+function reactivateTicketRecovery(brokerId,ticketId){
+  const br=b(brokerId);if(!br)return;
+  if(!br.enabled){toast(BR_CFG[brokerId].name+' está DISABLED','am');return;}
+  const tk=br.tickets.find(t=>t.id===ticketId);if(!tk)return;
+  if(br.recState.active){toast('Ya hay un recovery activo en '+BR_CFG[brokerId].name,'am');return;}
+  if(!aDay()){toast('Abre un día antes de reactivar recovery','am');return;}
+  tk.status='ACTIVE';
+  br.recState={active:true,ticketIds:[ticketId],curIdx:0,level:tk.level||0};
+  persist();render();
+  toast('⚡ RECOVERY reactivado — '+ticketId+' en '+BR_CFG[brokerId].name,'go');
+}
+
+// ─── RENDER: MANAGE PENDING TICKETS ─────────────────────────────────────────
+function rManagePendingTickets(){
+  const rows=BIDS.flatMap(id=>
+    b(id).tickets
+      .filter(t=>t.status==='PENDING'||t.status==='ACTIVE')
+      .map(t=>({brokerId:id,ticket:t}))
+  );
+  if(!rows.length){
+    return`<div class="settings-section">
+      <div class="settings-title">MANAGE PENDING TICKETS</div>
+      <div style="font-size:10px;color:#333;padding:4px 0">No hay tickets PENDING o ACTIVE en ningún broker.</div>
+    </div>`;
+  }
+  const dayOpen=!!aDay();
+  const tableRows=rows.map(({brokerId,ticket:t})=>{
+    const cfg=BR_CFG[brokerId]||{color:'#888',name:'?'};
+    const br=b(brokerId);
+    const curLvl=t.status==='ACTIVE'?Math.min(br.recState.level||0,2):Math.min(t.level||0,2);
+    const recLvlAmt=MG_R[curLvl];
+    const isThisActive=br.recState.active&&br.recState.ticketIds&&br.recState.ticketIds.includes(t.id);
+    const otherRecActive=br.recState.active&&!isThisActive;
+    return`<tr>
+      <td><span style="color:${cfg.color};font-size:9px;font-weight:600">${cfg.name}</span></td>
+      <td><span class="go" style="font-size:10px">${t.id}</span></td>
+      <td class="d2" style="font-size:9px">${t.originDate||'—'}</td>
+      <td class="re">-$${Math.abs(t.accLoss||0).toFixed(2)}</td>
+      <td><span class="badge b${t.status==='PENDING'?'pend':'act'}">${t.status}</span></td>
+      <td class="am">$${recLvlAmt}<span class="d2" style="font-size:8px;margin-left:3px">L${curLvl+1}</span></td>
+      <td>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+          <button class="btn btn-sm btn-g" style="font-size:9px;padding:2px 7px"
+            onclick="markTicketResolved('${brokerId}','${t.id}')">✓ RESOLVED</button>
+          <button class="btn btn-sm btn-r" style="font-size:9px;padding:2px 7px"
+            onclick="markTicketFailed('${brokerId}','${t.id}')">✕ FAILED</button>
+          ${isThisActive
+            ?`<span style="font-size:9px;color:#f1c40f;letter-spacing:.5px">● EJECUTANDO</span>`
+            :otherRecActive
+              ?`<span style="font-size:9px;color:#555">otro rec activo</span>`
+              :dayOpen
+                ?`<button class="btn btn-sm btn-go" style="font-size:9px;padding:2px 7px"
+                    onclick="reactivateTicketRecovery('${brokerId}','${t.id}')">⚡ REACTIVATE</button>`
+                :`<span style="font-size:9px;color:#555">abre día</span>`}
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+  return`<div class="settings-section" style="border-color:#3a2000">
+    <div class="settings-title" style="color:#e67e22">
+      MANAGE PENDING TICKETS
+      <span style="color:#555;font-weight:400;letter-spacing:0;font-size:8px;margin-left:8px">${rows.length} ticket${rows.length!==1?'s':''}</span>
+    </div>
+    <div style="font-size:9px;color:#444;margin-bottom:10px;line-height:1.7">
+      Administración manual — independiente del Recovery Ticket System global.<br>
+      <span class="g">✓ RESOLVED</span> = cierra como ganado &nbsp;·&nbsp;
+      <span class="re">✕ FAILED</span> = pérdida estructural &nbsp;·&nbsp;
+      <span class="go">⚡ REACTIVATE</span> = activa recovery 23→50→104 (requiere día abierto)
+    </div>
+    <div style="overflow-x:auto">
+      <table class="tbl">
+        <thead><tr>
+          <th>BROKER</th><th>TICKET ID</th><th>ORIGIN DATE</th>
+          <th>LOSS ACUM</th><th>STATUS</th><th>NIVEL ACT</th><th>ACTIONS</th>
+        </tr></thead>
+        <tbody>${tableRows}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
 function rSettings(){
   const anyDayOpen=!!aDay();
   const hasTrades=BIDS.some(id=>b(id).trades.length>0);
   const rows=BIDS.map(id=>{
     const cfg=BR_CFG[id];const br=b(id);
     const cap=bCap(id);
-    const ini=br.initialCapital||br.capital;
+    const ini=typeof br.initialCapital==='number'?br.initialCapital:0;
     const pnl=+(cap-ini).toFixed(2);
     const roi=ini?+(pnl/ini*100).toFixed(2):0;
     const locked=anyDayOpen;
@@ -1164,7 +1645,7 @@ function rSettings(){
           ?`<span style="font-size:11px;color:#555">${fmt(ini)}</span>`
           :`<div style="display:flex;gap:6px;align-items:center">
               <span class="d2">$</span>
-              <input type="number" class="settings-input" id="ini-cap-settings-${id}" value="${ini}" step="0.01" min="0.01">
+              <input type="number" class="settings-input" id="ini-cap-settings-${id}" value="${ini}" step="0.01" min="0">
               <button class="btn btn-sm btn-go" onclick="saveInitialCapital('${id}')">SAVE</button>
             </div>`}
       </div>
@@ -1182,7 +1663,157 @@ function rSettings(){
   const totCap=totalCap();const totIni=totalIni();const totPnl=totalPnl();
   const totRoi=totIni?+(totPnl/totIni*100).toFixed(2):0;
 
+  // Supabase config
+  const sbCfg=sbCfgLoad();
+  const sbStatusDot=_sbReady?'#2ecc71':'#e74c3c';
+  const sbStatusText=_sbReady?'CONECTADO':'DESCONECTADO';
+
   return`<div class="settings-main">
+
+
+    <div class="settings-section">
+      <div class="settings-title">GLOBAL BLOCK COOLDOWN</div>
+      <div style="font-size:9px;color:#444;margin-bottom:10px;line-height:1.7">
+        Timer global posterior al cierre del último block activo. Bloquea OPEN BLOCK y registro WIN / LOSS / DRAW hasta finalizar.
+      </div>
+      <div class="settings-row">
+        <span class="settings-label">COOLDOWN MINUTES</span>
+        <input type="number" class="settings-input" value="${G.blockCooldownMinutes||5}" min="0" step="1"
+          onchange="G.blockCooldownMinutes=parseInt(this.value)||0;persist();render()">
+        <span class="${isCooldownActive()?'am':'d2'}" style="font-size:10px">
+          ${isCooldownActive()?'ACTIVE — '+cooldownText():'INACTIVE'}
+        </span>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-title">RECOVERY TICKET SYSTEM</div>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:9px;color:#888;margin-bottom:4px">Modo actual:</div>
+          <div style="font-size:12px;font-weight:600;color:${G.useRecoveryTickets?'#2ecc71':'#e67e22'}">${G.useRecoveryTickets?'ENABLED — Tickets activos':'DISABLED — Full martingale'}</div>
+          <div style="font-size:9px;color:#444;margin-top:4px;line-height:1.7">
+            ${G.useRecoveryTickets
+              ?'NORMAL: 1→2→5→11. Si pierde 11, crea ticket PENDING. Recovery al día siguiente: 23→50→104.'
+              :'FULL MG: 1→2→5→11→23→50→104 continuo. Sin tickets. Si pierde 104, reinicia a 1.'}
+          </div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-sm ${G.useRecoveryTickets?'btn-g':''}" onclick="setUseRecovery(true)">ENABLED</button>
+          <button class="btn btn-sm ${!G.useRecoveryTickets?'btn-am':''}" onclick="setUseRecovery(false)">DISABLED</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-title">SUPABASE — SINCRONIZACIÓN EN TIEMPO REAL</div>
+      <div class="sb-status-row">
+        <span class="sb-status-dot" style="background:${sbStatusDot}"></span>
+        <span style="color:${_sbReady?'#2ecc71':'#555'}">${sbStatusText}</span>
+        ${_sbReady?`<span class="d2" style="margin-left:8px;font-size:9px">Realtime activo · datos compartidos entre operadores</span>`:''}
+      </div>
+      <div style="font-size:9px;color:#444;margin-bottom:10px;line-height:1.8">
+        Ingresa tu URL y Anon Key de Supabase.<br>
+        Requiere tabla <span style="color:#f1c40f">profile_state</span> (profile_id text PK, state_json jsonb, updated_at timestamptz)
+        y tabla <span style="color:#f1c40f">profile_list</span> (id text PK, profiles jsonb, updated_at timestamptz)
+        con <span style="color:#f1c40f">Realtime habilitado</span>.
+        <span style="color:#3498db;cursor:pointer" onclick="window.open('https://supabase.com/dashboard','_blank')"> → Supabase Dashboard</span>
+      </div>
+      <div class="sb-cfg-row">
+        <span class="sb-cfg-label">PROJECT URL</span>
+        <input class="sb-cfg-input" id="sb-url" type="text" placeholder="https://xxxxxxxxxxxx.supabase.co" value="${sbCfg.url||''}">
+      </div>
+      <div class="sb-cfg-row">
+        <span class="sb-cfg-label">ANON KEY</span>
+        <input class="sb-cfg-input" id="sb-key" type="password" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." value="${sbCfg.key||''}">
+      </div>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button class="btn btn-go" onclick="sbConnect()">⚡ CONECTAR</button>
+        ${_sbReady?`<button class="btn btn-sm" onclick="sbDisconnect()">DESCONECTAR</button>`:''}
+        ${_sbReady?`<button class="btn btn-sm btn-g" onclick="sbPushNow()">↑ PUSH ESTADO AHORA</button>`:''}
+        ${_sbReady?`<button class="btn btn-sm btn-g" onclick="sbPullNow()">↓ PULL ESTADO AHORA</button>`:''}
+      </div>
+      <div style="margin-top:12px;border-top:1px solid #161616;padding-top:10px">
+        <div class="settings-title" style="margin-bottom:8px">SQL — CREAR TABLAS</div>
+        <div style="font-size:8px;color:#444;margin-bottom:6px">Ejecuta esto en el SQL Editor de Supabase para crear las tablas requeridas:</div>
+        <pre style="background:#0a0a0a;border:1px solid #1a1a1a;padding:8px 10px;font-size:9px;color:#888;overflow-x:auto;font-family:'JetBrains Mono',monospace;line-height:1.7">create table if not exists profile_state (
+  profile_id text primary key,
+  state_json jsonb not null default '{}',
+  updated_at timestamptz default now()
+);
+alter table profile_state replica identity full;
+
+create table if not exists profile_list (
+  id text primary key,
+  profiles jsonb not null default '[]',
+  updated_at timestamptz default now()
+);
+alter table profile_list replica identity full;
+
+-- Enable Realtime on both tables
+-- En Supabase: Database → Replication → Tables → activar profile_state
+
+-- RLS: permitir acceso anónimo (ajusta según tu seguridad)
+alter table profile_state enable row level security;
+create policy "anon all" on profile_state for all using (true) with check (true);
+alter table profile_list enable row level security;
+create policy "anon all" on profile_list for all using (true) with check (true);</pre>
+        <button class="btn btn-sm" style="margin-top:6px" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.querySelector('pre').textContent).then(()=>toast('SQL copiado','g'))">COPIAR SQL</button>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-title">CUSTOM MARTINGALE SEQUENCE POR BROKER</div>
+      ${BIDS.map(id=>{
+        const cfg=BR_CFG[id];
+        const br=b(id);
+        const n=(br.mgNormalCustom&&br.mgNormalCustom.length?br.mgNormalCustom:MG_N).join(',');
+
+        return `<div style="border:1px solid #1a1a1a;border-top:2px solid ${cfg.color};padding:10px 14px;margin-bottom:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <div>
+              <div style="color:${cfg.color};font-size:10px;font-weight:600;letter-spacing:1px">${cfg.name}</div>
+              <div style="font-size:9px;color:${br.mgCustomEnabled?'#e67e22':'#555'};margin-top:2px">
+                ${br.mgCustomEnabled?'CUSTOM MG ACTIVO — TICKETS OFF':'DEFAULT MG ACTIVO — TICKETS SEGÚN SETTINGS'}
+              </div>
+            </div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:9px;color:#888">
+              <input id="mg-custom-enabled-${id}" type="checkbox" ${br.mgCustomEnabled?'checked':''} style="width:auto">
+              CUSTOM
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <span class="settings-label">CUSTOM MG</span>
+            <input class="settings-input" id="mg-normal-${id}" value="${n}" style="width:220px">
+          </div>
+
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <button class="btn btn-sm btn-go" onclick="saveBrokerMG('${id}')">SAVE MG CONFIG</button>
+          </div>
+
+          <div style="font-size:8px;color:#444;margin-top:7px;line-height:1.6">
+            Ejemplo: 0.5,1,2.5,5.5 — WIN reinicia, DRAW repite, LOSS al último nivel reinicia sin crear ticket.
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+      ${BIDS.map(id=>{
+       const cfg=BR_CFG[id];
+       const br=b(id);
+       return `<div style="display:flex;align-items:center;justify-content:space-between;border:1px solid #1a1a1a;border-top:2px solid ${cfg.color};padding:8px 10px;margin-bottom:6px">
+         <div>
+           <div style="color:${cfg.color};font-size:10px;font-weight:600;letter-spacing:1px">${cfg.name}</div>
+           <div style="font-size:9px;color:${br.enabled?'#2ecc71':'#e67e22'};margin-top:2px">${br.enabled?'ENABLED — Operativo':'DISABLED — Excluido de operación'}</div>
+         </div>
+         <div style="display:flex;gap:6px">
+           <button class="btn btn-sm ${br.enabled?'btn-g':''}" onclick="setBrokerEnabled('${id}',true)">ENABLE</button>
+           <button class="btn btn-sm ${!br.enabled?'btn-am':''}" onclick="setBrokerEnabled('${id}',false)">DISABLE</button>
+         </div>
+       </div>`;
+     }).join('')}
+   </div>
+
     <div class="settings-section">
       <div class="settings-title">INITIAL CAPITAL POR BROKER</div>
       ${brokerForms}
@@ -1203,11 +1834,14 @@ function rSettings(){
         </tbody>
       </table>
     </div>
+    ${rManagePendingTickets()}
+
   </div>`;
 }
 function saveInitialCapital(id){
   const el=document.getElementById('ini-cap-settings-'+id);if(!el)return;
-  const v=parseFloat(el.value);if(!v||v<=0){toast('Valor inválido','re');return;}
+  const v=parseFloat(el.value);
+if(Number.isNaN(v)||v<0){toast('Valor inválido','re');return;}
   const br=b(id);
   if(br.trades.length>0&&!confirm('Este broker ya tiene trades. ¿Confirmar cambio de capital inicial?\nNota: no se borran trades anteriores.')){return;}
   br.initialCapital=v;br.capital=v;
@@ -1215,17 +1849,72 @@ function saveInitialCapital(id){
   toast('✓ Initial Capital '+BR_CFG[id].name+' actualizado a $'+v.toFixed(2),'g');
 }
 
+// ─── SUPABASE UI ACTIONS ─────────────────────────────────────────────────────
+async function sbConnect(){
+  const url=document.getElementById('sb-url')?.value?.trim();
+  const key=document.getElementById('sb-key')?.value?.trim();
+  if(!url||!key){toast('URL y Key requeridos','re');return;}
+  sbCfgSave(url,key);
+  toast('Conectando…','go');
+  const ok=await sbInit(url,key);
+  if(ok){
+    toast('✓ Supabase conectado','g');
+    // Pull profiles list from Supabase and merge
+    const remoteProfiles=await sbLoadProfiles();
+    if(remoteProfiles&&remoteProfiles.length){
+      const local=loadProfileList();
+      const merged=[...local];
+      remoteProfiles.forEach(rp=>{if(!merged.find(lp=>lp.id===rp.id))merged.push(rp);});
+      try{localStorage.setItem(PROFILE_LIST_KEY,JSON.stringify(merged));}catch(e){}
+    }
+    if(_activeProfileId)sbSubscribe(_activeProfileId);
+  }else{
+    toast('✗ Error de conexión — revisa URL y Key','re');
+  }
+  render();
+}
+function sbDisconnect(){
+  sbUnsubscribe();_sb=null;_sbReady=false;
+  toast('Supabase desconectado','am');render();
+}
+async function sbPushNow(){
+  if(!_sbReady){toast('Supabase no conectado','re');return;}
+  await sbPersist(_activeProfileId,stateSnapshot());
+  toast('✓ Estado enviado a Supabase','g');
+}
+async function sbPullNow(){
+  if(!_sbReady){toast('Supabase no conectado','re');return;}
+  const remote=await sbHydrate(_activeProfileId);
+  if(!remote){toast('Sin datos en Supabase para este perfil','am');return;}
+  applyState(remote);
+  try{localStorage.setItem(profileStateKey(_activeProfileId),JSON.stringify(remote));}catch(e){}
+  toast('✓ Estado cargado desde Supabase','g');
+  render();
+}
+
 // ─── PROFILE OVERLAY ─────────────────────────────────────────────────────────
 function showProfileOverlay(){renderProfileOverlay();}
-function renderProfileOverlay(){
+async function renderProfileOverlay(){
   const ol=document.getElementById('profile-overlay');
+  // If Supabase is ready, try to merge profiles list from remote
+  if(_sbReady){
+    const remote=await sbLoadProfiles();
+    if(remote&&remote.length){
+      const local=loadProfileList();
+      const merged=[...local];
+      remote.forEach(rp=>{if(!merged.find(lp=>lp.id===rp.id))merged.push(rp);});
+      try{localStorage.setItem(PROFILE_LIST_KEY,JSON.stringify(merged));}catch(e){}
+    }
+  }
   const list=loadProfileList();
+  const sbDot=_sbReady?'<span style="width:6px;height:6px;border-radius:50%;background:#2ecc71;display:inline-block;margin-right:4px"></span><span style="font-size:8px;color:#2ecc71">SUPABASE SYNC ON</span>':'<span style="font-size:8px;color:#333">SIN SUPABASE — solo local</span>';
   const profileItems=list.length?list.map(p=>`
     <div class="po-item${_activeProfileId===p.id?' active-p':''}" >
       <span class="po-item-name">${p.name}</span>
       <span class="po-item-meta">${p.id===_activeProfileId?'ACTIVE':''}</span>
       <div class="po-item-actions">
-        ${p.id!==_activeProfileId?`<button class="btn btn-sm btn-go" onclick="loadProfile('${p.id}')">SELECT</button>`:'<span class="g" style="font-size:9px">● ACTIVE</span>'}
+        <button class="btn btn-sm btn-go" onclick="loadProfile('${p.id}')">${p.id===_activeProfileId?'ENTER':'SELECT'}</button>
+${p.id===_activeProfileId?'<span class="g" style="font-size:9px">● ACTIVE</span>':''}
         <button class="btn btn-sm" onclick="doRenameProfile('${p.id}','${p.name.replace(/'/g,"\\'")}')">REN</button>
         ${p.id!==_activeProfileId?`<button class="btn btn-sm btn-r" onclick="doDeleteProfile('${p.id}','${p.name.replace(/'/g,"\\'")}')">DEL</button>`:''}
       </div>
@@ -1235,6 +1924,7 @@ function renderProfileOverlay(){
   <div class="po-box">
     <div class="po-title">JORMUNDGANDRSSON</div>
     <div class="po-sub">SELECTOR DE PERFIL DE OPERADOR</div>
+    <div style="margin-bottom:12px;display:flex;align-items:center;gap:6px">${sbDot}</div>
     <div class="po-list">${profileItems}</div>
     <div style="border-top:1px solid #161616;padding-top:14px">
       <div style="font-size:8px;color:#444;letter-spacing:1.5px;margin-bottom:6px">CREAR NUEVO PERFIL</div>
@@ -1244,19 +1934,19 @@ function renderProfileOverlay(){
       </div>
     </div>
     ${_activeProfileId?`<div style="text-align:right;margin-top:6px"><button class="btn btn-sm" onclick="document.getElementById('profile-overlay').style.display='none'" style="font-size:9px;color:#444">CANCELAR</button></div>`:''}
+    ${!_sbReady?`<div style="margin-top:12px;font-size:9px;color:#444;border-top:1px solid #161616;padding-top:8px">Configura Supabase en <span style="color:#f1c40f">SETTINGS → SUPABASE</span> para sincronización entre operadores.</div>`:''}
   </div>`;
   ol.style.display='flex';
 }
-function doCreateProfile(){
+async function doCreateProfile(){
   const inp=document.getElementById('po-new-name');if(!inp)return;
   const name=inp.value.trim();if(!name){toast('Nombre requerido','re');return;}
-  const pid=createProfile(name);loadProfile(pid);
+  const pid=createProfile(name);await loadProfile(pid);
 }
 function doRenameProfile(pid,oldName){
   const n=prompt('Nuevo nombre para "'+oldName+'":',oldName);
   if(!n||!n.trim())return;
   renameProfile(pid,n);
-  if(_activeProfileId===pid){}// no reload needed, just re-render overlay
   renderProfileOverlay();
   if(_activeProfileId===pid)render();
 }
@@ -1275,9 +1965,47 @@ function render(){
     body=`<div class="body">
       <div class="main">
         ${rGlobalControl()}
-        <div class="brokers" style="flex:1;min-height:0">
-          ${BIDS.map(id=>rBrokerCard(id)).join('')}
+
+        <div style="position:relative;flex:1;min-height:0">
+          ${isCooldownLocked()?`
+            <div style="
+              position:absolute;
+              inset:0;
+              z-index:50;
+              background:rgba(5,5,5,0.82);
+              border-top:1px solid #3a2000;
+              border-bottom:1px solid #3a2000;
+              display:flex;
+              flex-direction:column;
+              align-items:center;
+              justify-content:center;
+              pointer-events:auto;
+              backdrop-filter:blur(2px);
+            ">
+              <div style="font-size:10px;color:#e67e22;letter-spacing:2px;margin-bottom:8px">
+                GLOBAL BLOCK COOLDOWN ACTIVE
+              </div>
+              <div style="font-size:34px;color:#f1c40f;font-weight:600;letter-spacing:4px">
+                ${cooldownNeedsContinue()?'00:00':cooldownText()}
+              </div>
+              <div style="font-size:9px;color:#555;letter-spacing:1px;margin-top:8px">
+                OPEN BLOCK / WIN / LOSS / DRAW BLOQUEADOS TEMPORALMENTE
+              </div>
+              
+              ${cooldownNeedsContinue()?`
+                <button class="btn btn-go" style="margin-top:18px;pointer-events:auto;font-size:11px;padding:6px 18px" onclick="continueAfterCooldown()">
+                  CONTINUE
+                </button>
+              `:''}
+
+            </div>
+          `:''}
+
+          <div class="brokers" style="flex:1;min-height:0;height:100%">
+            ${BIDS.map(id=>rBrokerCard(id)).join('')}
+          </div>
         </div>
+
         ${rDailyTarget()}
       </div>
       <div class="sidebar">${rSidebar()}</div>
@@ -1299,25 +2027,160 @@ function render(){
   window._clockTick=setInterval(()=>{
     const el=document.getElementById('clock');
     if(el){const n=new Date();el.textContent=n.getHours().toString().padStart(2,'0')+':'+n.getMinutes().toString().padStart(2,'0')+':'+n.getSeconds().toString().padStart(2,'0');}
+
+    if(G._view==='register' && isCooldownLocked()){
+      render();
+    }
   },1000);
 }
 
-// ─── BOOT ─────────────────────────────────────────────────────────────────────
-(function boot(){
-  // Migrate legacy jormund_v5 data into a "DEFAULT" profile if no profiles exist
-  const list=loadProfileList();
-  if(list.length===0){
-    const legacy=localStorage.getItem('jormund_v5');
-    const pid=createProfile('DEFAULT');
-    if(legacy){try{localStorage.setItem(profileStateKey(pid),legacy);}catch(e){}}
+// ─── SAFE RENDER ─────────────────────────────────────────────────────────────
+function safeRender(){
+  try{
+    render();
+    console.log('[JORMUND] FINAL RENDER OK');
+  }catch(e){
+    console.error('[JORMUND] BOOT ERROR',e);
+    const root=document.getElementById('root');
+    if(root)root.innerHTML=`
+      <div style="padding:40px;font-family:'JetBrains Mono',monospace;background:#0a0a0a;color:#e74c3c;min-height:100vh">
+        <div style="font-size:14px;font-weight:600;letter-spacing:2px;margin-bottom:12px">BOOT ERROR</div>
+        <div style="font-size:11px;color:#888;margin-bottom:16px">Error al renderizar. Revisa la consola (F12) para más detalles.</div>
+        <div style="font-size:10px;color:#555;margin-bottom:20px">${String(e).substring(0,200)}</div>
+        <button onclick="resetLocalCache()" style="border:1px solid #5c1a1a;background:transparent;color:#e74c3c;padding:6px 14px;font-family:'JetBrains Mono',monospace;font-size:10px;cursor:pointer;letter-spacing:1px">RESET LOCAL CACHE</button>
+        <div style="font-size:9px;color:#333;margin-top:8px">Nota: solo borra localStorage local. Supabase NO se modifica.</div>
+      </div>`;
   }
+}
+
+function resetLocalCache(){
+  if(!confirm('¿Borrar localStorage local? Los datos en Supabase se conservan.'))return;
+  const toKeep=[SB_CFG_KEY];
+  const keys=Object.keys(localStorage).filter(k=>k.startsWith('jormund'));
+  keys.forEach(k=>{if(!toKeep.includes(k))localStorage.removeItem(k);});
+  location.reload();
+}
+
+function validateState(){
+  // Ensure critical nested objects exist after hydration
+  if(typeof G.useRecoveryTickets==='undefined')G.useRecoveryTickets=true;
+  if(typeof G.blockCooldownMinutes==='undefined')G.blockCooldownMinutes=5;
+  if(typeof G.cooldownUntil==='undefined')G.cooldownUntil=null;
+  clearExpiredCooldown();
+  if(!G._lf)G._lf={broker:'ALL',result:'ALL',mode:'ALL'};
+  if(!G._tree)G._tree={};
+  if(!G.days)G.days=[];
+  if(!G.capitalHistory)G.capitalHistory=[];
+  BIDS.forEach(id=>{
+    const br=BS[id];if(!br)return;
+    if(!br.sessions)br.sessions=[];
+    if(!br.blocks)br.blocks=[];
+    if(!br.trades)br.trades=[];
+    if(!br.tickets)br.tickets=[];
+    if(!br.blockMG)br.blockMG={level:0,accLoss:0};
+    if(!br.recState)br.recState={active:false,ticketIds:[],curIdx:0,level:0};
+    if(typeof br.initialCapital==='undefined')br.initialCapital=0;
+    if(typeof br.capital==='undefined')br.capital=0;
+    if(typeof br.enabled==='undefined')br.enabled=true;
+    if(typeof br.mgCustomEnabled==='undefined')br.mgCustomEnabled=false;
+    if(!Array.isArray(br.mgNormalCustom))br.mgNormalCustom=[];
+  });
+}
+
+// ─── BOOT ─────────────────────────────────────────────────────────────────────
+(async function bootSafe(){
+  console.log('[JORMUND] BOOT START');
+
+  // STEP 1: Default state is already defined above (G, BS).
+
+  // STEP 2: Load localStorage immediately — no Supabase wait
+  console.log('[JORMUND] LOCAL STATE LOADED');
+  const list=loadProfileList();
   const pid=getActiveProfileId();
-  const currentList=loadProfileList();
-  if(pid&&currentList.find(p=>p.id===pid)){
-    _activeProfileId=pid;hydrate();render();
+
+  // STEP 3: If a valid profile exists locally, load it right now
+  if(pid&&list.find(p=>p.id===pid)){
+    _activeProfileId=pid;
+    try{
+      const r=localStorage.getItem(profileStateKey(pid));
+      if(r){const d=JSON.parse(r);applyState(d);console.log('[JORMUND] HYDRATE START (local)');}
+    }catch(e){console.warn('[JORMUND] HYDRATE FAILED (local)',e);}
+  }else if(list.length===0){
+    // Check for legacy jormund_v5 data and auto-migrate
+    const legacy=localStorage.getItem('jormund_v5');
+    const newPid=createProfile('DEFAULT');
+    if(legacy){try{localStorage.setItem(profileStateKey(newPid),legacy);}catch(e){}}
+    _activeProfileId=newPid;
+    setActiveProfileId(newPid);
+    try{
+      const r=localStorage.getItem(profileStateKey(newPid));
+      if(r){const d=JSON.parse(r);applyState(d);}
+    }catch(e){}
+  }
+
+  // STEP 4: Validate & patch state
+  validateState();
+  console.log('[JORMUND] HYDRATE OK');
+
+  // STEP 5: Mark ready and render IMMEDIATELY — Supabase has NOT been called yet
+  G._ready=true;
+  console.log('[JORMUND] INITIAL LOCAL RENDER');
+
+  if(_activeProfileId){
+    safeRender();
+    renderProfileOverlay();
+    console.log('[JORMUND] BOOT COMPLETE (profile selector shown)');
   }else{
     G._ready=true;
+    safeRender();
     renderProfileOverlay();
+    console.log('[JORMUND] BOOT COMPLETE (profile selector shown)');
+  }
+
+  // STEP 6: NOW try Supabase in the background — non-blocking
+  console.log('[JORMUND] SUPABASE INIT START');
+  const sbCfg=sbCfgLoad();
+  if(sbCfg.url&&sbCfg.key){
+    try{
+      const ok=await Promise.race([
+        sbInit(sbCfg.url,sbCfg.key),
+        new Promise(res=>setTimeout(()=>res(false),8000)) // 8s timeout
+      ]);
+      if(ok){
+        console.log('[JORMUND] SUPABASE INIT OK');
+        // Merge remote profiles list
+        try{
+          const remote=await sbLoadProfiles();
+          if(remote&&remote.length){
+            const local=loadProfileList();const merged=[...local];
+            remote.forEach(rp=>{if(!merged.find(lp=>lp.id===rp.id))merged.push(rp);});
+            localStorage.setItem(PROFILE_LIST_KEY,JSON.stringify(merged));
+          }
+        }catch(e){}
+        // Pull remote state for active profile and merge (remote wins)
+        if(_activeProfileId){
+          console.log('[JORMUND] HYDRATE START (supabase)');
+          try{
+            const remote=await sbHydrate(_activeProfileId);
+            if(remote){
+              applyState(remote);validateState();
+              localStorage.setItem(profileStateKey(_activeProfileId),JSON.stringify(remote));
+              console.log('[JORMUND] HYDRATE OK (supabase)');
+              safeRender();
+            }
+          }catch(e){console.warn('[JORMUND] HYDRATE FAILED (supabase)',e);}
+          sbSubscribe(_activeProfileId);
+        }
+      }else{
+        console.warn('[JORMUND] SUPABASE INIT FAILED — operating offline');
+        syncIndicator('err','DISCONNECTED');
+      }
+    }catch(e){
+      console.warn('[JORMUND] SUPABASE INIT FAILED',e);
+      syncIndicator('err','DISCONNECTED');
+    }
+  }else{
+    console.log('[JORMUND] SUPABASE INIT SKIPPED — no config');
   }
 })();
 </script>
