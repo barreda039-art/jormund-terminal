@@ -1732,6 +1732,7 @@ function rSettings(){
         ${_sbReady?`<button class="btn btn-sm" onclick="sbDisconnect()">DESCONECTAR</button>`:''}
         ${_sbReady?`<button class="btn btn-sm btn-g" onclick="sbPushNow()">↑ PUSH ESTADO AHORA</button>`:''}
         ${_sbReady?`<button class="btn btn-sm btn-g" onclick="sbPullNow()">↓ PULL ESTADO AHORA</button>`:''}
+        ${_sbReady?`<button class="btn btn-sm btn-go" onclick="sbSyncProfilesNow()">⇄ SYNC PROFILE LIST</button>`:''}
       </div>
       <div style="margin-top:12px;border-top:1px solid #161616;padding-top:10px">
         <div class="settings-title" style="margin-bottom:8px">SQL — CREAR TABLAS</div>
@@ -1878,18 +1879,85 @@ function sbDisconnect(){
   toast('Supabase desconectado','am');render();
 }
 async function sbPushNow(){
-  if(!_sbReady){toast('Supabase no conectado','re');return;}
-  await sbPersist(_activeProfileId,stateSnapshot());
-  toast('✓ Estado enviado a Supabase','g');
+  if(!_sbReady){
+    toast('Supabase no conectado','re');
+    return;
+  }
+
+  // 1. Subir estado del perfil activo
+  if(_activeProfileId){
+    await sbPersist(_activeProfileId,stateSnapshot());
+  }
+
+  // 2. Subir lista global de perfiles
+  await sbPersistProfiles(loadProfileList());
+
+  toast('✓ Estado y lista de perfiles enviados a Supabase','g');
 }
 async function sbPullNow(){
-  if(!_sbReady){toast('Supabase no conectado','re');return;}
-  const remote=await sbHydrate(_activeProfileId);
-  if(!remote){toast('Sin datos en Supabase para este perfil','am');return;}
-  applyState(remote);
-  try{localStorage.setItem(profileStateKey(_activeProfileId),JSON.stringify(remote));}catch(e){}
-  toast('✓ Estado cargado desde Supabase','g');
+  if(!_sbReady){
+    toast('Supabase no conectado','re');
+    return;
+  }
+async function sbSyncProfilesNow(){
+  if(!_sbReady){
+    toast('Supabase no conectado','re');
+    return;
+  }
+
+  const localProfiles = loadProfileList();
+
+  await sbPersistProfiles(localProfiles);
+
+  const remoteProfiles = await sbLoadProfiles();
+
+  if(remoteProfiles && Array.isArray(remoteProfiles)){
+    try{
+      localStorage.setItem(PROFILE_LIST_KEY, JSON.stringify(remoteProfiles));
+    }catch(e){}
+  }
+
+  toast('✓ Profile list sincronizada','g');
+  renderProfileOverlay();
   render();
+}
+
+  // 1. Descargar lista global de perfiles
+  const remoteProfiles = await sbLoadProfiles();
+
+  if(remoteProfiles && Array.isArray(remoteProfiles)){
+    try{
+      localStorage.setItem(PROFILE_LIST_KEY, JSON.stringify(remoteProfiles));
+    }catch(e){
+      console.warn('Error guardando profile_list local:', e);
+    }
+  }
+
+  // 2. Si no hay perfil activo, solo refrescar selector
+  if(!_activeProfileId){
+    toast('✓ Lista de perfiles cargada desde Supabase','g');
+    renderProfileOverlay();
+    return;
+  }
+
+  // 3. Descargar estado del perfil activo
+  const remote = await sbHydrate(_activeProfileId);
+
+  if(remote){
+    applyState(remote);
+    validateState();
+
+    try{
+      localStorage.setItem(profileStateKey(_activeProfileId), JSON.stringify(remote));
+    }catch(e){}
+
+    toast('✓ Perfiles y estado cargados desde Supabase','g');
+    render();
+    renderProfileOverlay();
+  }else{
+    toast('Lista cargada, pero sin estado remoto para este perfil','am');
+    renderProfileOverlay();
+  }
 }
 
 // ─── PROFILE OVERLAY ─────────────────────────────────────────────────────────
