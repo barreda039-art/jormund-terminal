@@ -190,6 +190,29 @@ label{font-size:8px;color:#444;letter-spacing:1px;display:block;margin-bottom:2p
 .sb-cfg-input{flex:1;min-width:200px;height:26px;font-size:10px;font-family:'JetBrains Mono',monospace}
 .sb-status-dot{width:7px;height:7px;border-radius:50%;display:inline-block;margin-right:5px;flex-shrink:0}
 .sb-status-row{display:flex;align-items:center;font-size:10px;padding:6px 0}
+/* Superposition Events */
+.sp-btn{width:100%;padding:8px 10px;border:1px solid #2a3a5c;background:#050b14;font-family:'JetBrains Mono',monospace;font-size:10px;cursor:pointer;color:#3498db;letter-spacing:2px;text-align:center;margin-top:4px}
+.sp-btn:hover{border-color:#3498db;background:#030810;color:#5ab3f0}
+.sp-pattern-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:5px}
+.sp-pattern-btn{padding:5px 4px;border:1px solid #1e1e1e;background:#080808;font-family:'JetBrains Mono',monospace;font-size:9px;cursor:pointer;color:#555;letter-spacing:.8px;text-align:center}
+.sp-pattern-btn:hover{border-color:#333;color:#999}
+.sp-pattern-btn.sel{border-color:#3498db;color:#3498db;background:#030810}
+.sp-branch-card{border:1px solid #1a1a1a;border-left:2px solid;padding:6px 8px;margin-bottom:4px;background:#080808}
+.sp-branch-call{border-left-color:#1a5c2c}
+.sp-branch-put{border-left-color:#5c1a1a}
+.sp-branch-closed{opacity:.4}
+.sp-branch-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sp-label{font-size:8px;color:#444;letter-spacing:1px;text-transform:uppercase;margin-bottom:2px}
+.sp-result-btns{display:flex;gap:3px}
+.sp-res-btn{padding:3px 7px;border:1px solid #1e1e1e;background:transparent;font-family:'JetBrains Mono',monospace;font-size:9px;cursor:pointer;letter-spacing:.8px}
+.sp-res-btn:hover{border-color:#555}
+.sp-res-win{color:#2ecc71;border-color:#1a5c2c}.sp-res-win:hover{background:#030a06}
+.sp-res-loss{color:#e74c3c;border-color:#5c1a1a}.sp-res-loss:hover{background:#0a0303}
+.sp-res-draw{color:#f1c40f;border-color:#5c4800}.sp-res-draw:hover{background:#0a0a00}
+.sp-event-summary{background:#0a0f14;border:1px solid #1a2a3a;padding:5px 8px;margin-top:4px;font-size:10px}
+.sp-recovery-panel{border:1px solid #3a2000;background:#0a0500;padding:6px 8px;margin-top:5px}
+.sp-recovery-title{font-size:8px;color:#e67e22;letter-spacing:2px;text-transform:uppercase;margin-bottom:5px;padding-bottom:3px;border-bottom:1px solid #3a1500}
+.sp-branch-active{border-left-color:#e67e22!important;opacity:1!important}
 </style>
 </head>
 <body>
@@ -355,7 +378,10 @@ function defBroker(id){
     activeSessionId:null,activeBlockId:null,
     blockMG:{level:0,accLoss:0},
     recState:{active:false,ticketIds:[],curIdx:0,level:0},
-    dailyTarget:66.67};
+    dailyTarget:66.67,
+    superEvents:[],
+    superBranches:[],
+    activeRecoveryBranches:[]};
 }
 let G={direction:'CALL',payoutDefault:92,dailyTarget:200,
   useRecoveryTickets:true,
@@ -760,6 +786,455 @@ function regTrade(id,result){
   persist();render();
 }
 
+
+// ─── SUPERPOSITION EVENTS ────────────────────────────────────────────────────
+
+const SP_PATTERNS={
+  'CALL/PUT/CALL':['CALL','PUT','CALL'],
+  'PUT/CALL/PUT':['PUT','CALL','PUT'],
+  'CALL/CALL/PUT':['CALL','CALL','PUT'],
+  'PUT/PUT/CALL':['PUT','PUT','CALL']
+};
+
+// Active superposition UI state per broker (not persisted, UI only)
+const _spUI={
+  b1:{showPatternPicker:false,selectedPattern:null,pendingEvent:null},
+  b2:{showPatternPicker:false,selectedPattern:null,pendingEvent:null},
+  b3:{showPatternPicker:false,selectedPattern:null,pendingEvent:null}
+};
+
+function spShowPatternPicker(brokerId){
+  _spUI[brokerId].showPatternPicker=true;
+  render();
+}
+
+function spSelectPattern(brokerId,patternKey){
+  _spUI[brokerId].selectedPattern=patternKey;
+  _spUI[brokerId].showPatternPicker=false;
+  // Create the pending event object (not yet persisted)
+  const br=b(brokerId);
+  const block=bABlock(brokerId);
+  if(!block)return;
+  const dirs=SP_PATTERNS[patternKey];
+  const mgSeq=mgSeqForBroker(brokerId,'normal');
+  const stake=mgSeq[0]; // always starts at MG level 1
+  const eventId=uid();
+  const branches=dirs.map((dir,i)=>({
+    id:uid(),
+    eventId,
+    brokerId,
+    blockId:block.id,
+    label:['A','B','C'][i],
+    direction:dir,
+    mgLevel:0,
+    stake,
+    result:null,
+    profit:null,
+    status:'PENDING', // PENDING | CLOSED | ACTIVE_RECOVERY
+    isRecovery:false,
+    parentBranchId:null,
+    superEventId:eventId,
+    branchId:null,
+    branchLabel:['A','B','C'][i],
+    branchStage:0,
+    branchStatus:'PENDING',
+    branchMgLevel:0,
+    isSuperpositionBranch:true,
+    isRecoveryBranch:false,
+    superPattern:patternKey,
+    tradeId:null
+  }));
+  _spUI[brokerId].pendingEvent={
+    id:eventId,
+    brokerId,
+    blockId:block.id,
+    pattern:patternKey,
+    branches,
+    status:'PENDING',
+    eventNum:(br.superEvents||[]).length+1
+  };
+  render();
+}
+
+function spCancelPending(brokerId){
+  _spUI[brokerId].pendingEvent=null;
+  _spUI[brokerId].selectedPattern=null;
+  _spUI[brokerId].showPatternPicker=false;
+  render();
+}
+
+function spSetBranchResult(brokerId, eventId, branchId, result){
+  // Find from pending or from superEvents
+  const br=b(brokerId);
+  const block=bABlock(brokerId);
+  if(!block)return;
+
+  // Check pending event first
+  let ev=null;
+  let inPending=false;
+  if(_spUI[brokerId].pendingEvent && _spUI[brokerId].pendingEvent.id===eventId){
+    ev=_spUI[brokerId].pendingEvent;
+    inPending=true;
+  }else{
+    ev=(br.superEvents||[]).find(e=>e.id===eventId);
+  }
+  if(!ev)return;
+
+  const branch=ev.branches.find(br2=>br2.id===branchId);
+  if(!branch||branch.result!==null)return;
+
+  branch.result=result;
+
+  // Calculate profit for this branch
+  const mgSeq=mgSeqForBroker(brokerId,'normal');
+  const stake=mgSeq[Math.min(branch.mgLevel, mgSeq.length-1)];
+  branch.stake=stake;
+  const py=br.payout/100;
+  branch.profit=result==='WIN'?+(stake*py).toFixed(2):result==='LOSS'?-stake:0;
+
+  // Check if all branches have results
+  const allDone=ev.branches.every(b2=>b2.result!==null);
+
+  if(allDone && inPending){
+    // Commit event to state
+    _commitSuperEvent(brokerId, ev);
+    _spUI[brokerId].pendingEvent=null;
+    _spUI[brokerId].selectedPattern=null;
+  } else if(!inPending){
+    persist();
+  }
+  render();
+}
+
+function _commitSuperEvent(brokerId, ev){
+  const br=b(brokerId);
+  const block=bABlock(brokerId);
+  if(!block)return;
+
+  const mgSeq=mgSeqForBroker(brokerId,'normal');
+  const py=br.payout/100;
+
+  // Calculate totals
+  const wins=ev.branches.filter(b2=>b2.result==='WIN').length;
+  const losses=ev.branches.filter(b2=>b2.result==='LOSS').length;
+  const draws=ev.branches.filter(b2=>b2.result==='DRAW').length;
+  const totalProfit=+ev.branches.reduce((s,b2)=>s+(b2.profit||0),0).toFixed(2);
+
+  ev.wins=wins; ev.losses=losses; ev.draws=draws;
+  ev.totalProfit=totalProfit;
+  ev.time=nowT(); ev.date=todayD();
+  ev.asset=br.asset||'—';
+
+  // Register internal trades for each branch
+  ev.branches.forEach(branch=>{
+    const profit=branch.profit||0;
+    const newCap=+(bCap(brokerId)+profit).toFixed(2);
+    const trade={
+      id:uid(),brokerId,dayId:G.activeDayId,sessionId:br.activeSessionId,blockId:br.activeBlockId,
+      tradeNum:br.trades.length+1,time:ev.time,date:ev.date,
+      asset:ev.asset,direction:branch.direction,amount:branch.stake,payout:br.payout,
+      mgMode:'superposition',mgLevel:branch.mgLevel,result:branch.result,profit,capitalAfter:newCap,
+      ticketId:null,isRecovery:false,
+      isSuperpositionBranch:true,superEventId:ev.id,branchLabel:branch.label,
+      branchMgLevel:branch.mgLevel,superPattern:ev.pattern
+    };
+    br.trades.push(trade);
+    block.tradeIds.push(trade.id);
+    branch.tradeId=trade.id;
+    // Update capital after each branch trade
+    block.capitalFin=newCap;
+    block.profit=+(newCap-block.capitalIni).toFixed(2);
+    const sess=bASess(brokerId);if(sess)sess.capitalFin=newCap;
+  });
+
+  // Determine status & active recovery branches
+  if(losses===0){
+    ev.status='CLOSED';
+    ev.branches.forEach(b2=>b2.status='CLOSED');
+    // Positive result - cycle count
+    block.cyclesCompleted++;
+    const netGain=+ev.branches.filter(b2=>b2.result==='WIN').reduce((s,b2)=>s+b2.profit,0).toFixed(2);
+    block.cycleAccum=+((block.cycleAccum||0)+netGain).toFixed(2);
+    br.blockMG={level:0,accLoss:0};
+  }else{
+    ev.status='RECOVERY_PENDING';
+    ev.branches.forEach(b2=>{
+      if(b2.result==='WIN'||b2.result==='DRAW'){b2.status='CLOSED';}
+      else{
+        b2.status='ACTIVE_RECOVERY';
+        b2.branchMgLevel=1; // advance to MG 2 (index 1)
+        // Create recovery branch entry
+        const recBranch={
+          id:uid(),
+          eventId:ev.id,
+          originBranchId:b2.id,
+          brokerId,
+          blockId:block.id,
+          label:b2.label,
+          direction:null, // user selects
+          mgLevel:1,
+          stake:mgSeq[Math.min(1,mgSeq.length-1)],
+          result:null,
+          status:'ACTIVE',
+          isSuperpositionBranch:true,
+          isRecoveryBranch:true,
+          superPattern:ev.pattern,
+          branchLabel:b2.label,
+          branchMgLevel:1,
+          originEventLabel:'SPX-'+String(ev.eventNum).padStart(3,'0')
+        };
+        b2.recoveryBranchId=recBranch.id;
+        if(!Array.isArray(br.activeRecoveryBranches))br.activeRecoveryBranches=[];
+        br.activeRecoveryBranches.push(recBranch);
+      }
+    });
+    // Cycle accum for wins
+    const winProfit=+ev.branches.filter(b2=>b2.result==='WIN').reduce((s,b2)=>s+b2.profit,0).toFixed(2);
+    if(winProfit>0)block.cycleAccum=+((block.cycleAccum||0)+winProfit).toFixed(2);
+  }
+
+  if(!Array.isArray(br.superEvents))br.superEvents=[];
+  if(!Array.isArray(br.superBranches))br.superBranches=[];
+  br.superEvents.push(ev);
+  ev.branches.forEach(b2=>br.superBranches.push(b2));
+
+  // Check target
+  if((block.cycleAccum||0)>=block.profitTarget){
+    toast('✓ TARGET alcanzado en '+BR_CFG[brokerId].name+' — Considera cerrar bloque','g');
+  }
+
+  persist();
+  render();
+}
+
+function spSetRecoveryDirection(brokerId, recBranchId, direction){
+  const br=b(brokerId);
+  const recBranch=(br.activeRecoveryBranches||[]).find(rb=>rb.id===recBranchId);
+  if(!recBranch)return;
+  recBranch.direction=direction;
+  render();
+}
+
+function spSetRecoveryResult(brokerId, recBranchId, result){
+  const br=b(brokerId);
+  const block=bABlock(brokerId);
+  if(!block)return;
+  const recBranch=(br.activeRecoveryBranches||[]).find(rb=>rb.id===recBranchId);
+  if(!recBranch||!recBranch.direction)return;
+
+  const mgSeq=mgSeqForBroker(brokerId,'normal');
+  const stake=mgSeq[Math.min(recBranch.mgLevel,mgSeq.length-1)];
+  recBranch.stake=stake;
+  const py=br.payout/100;
+  const profit=result==='WIN'?+(stake*py).toFixed(2):result==='LOSS'?-stake:0;
+
+  // Register internal trade
+  const newCap=+(bCap(brokerId)+profit).toFixed(2);
+  const trade={
+    id:uid(),brokerId,dayId:G.activeDayId,sessionId:br.activeSessionId,blockId:br.activeBlockId,
+    tradeNum:br.trades.length+1,time:nowT(),date:todayD(),
+    asset:br.asset||'—',direction:recBranch.direction,amount:stake,payout:br.payout,
+    mgMode:'superposition_recovery',mgLevel:recBranch.mgLevel,result,profit,capitalAfter:newCap,
+    ticketId:null,isRecovery:false,
+    isSuperpositionBranch:true,isRecoveryBranch:true,
+    superEventId:recBranch.eventId,branchLabel:recBranch.label,
+    branchMgLevel:recBranch.mgLevel,superPattern:recBranch.superPattern
+  };
+  br.trades.push(trade);
+  block.tradeIds.push(trade.id);
+  block.capitalFin=newCap;
+  block.profit=+(newCap-block.capitalIni).toFixed(2);
+  const sess=bASess(brokerId);if(sess)sess.capitalFin=newCap;
+
+  recBranch.result=result;
+  recBranch.profit=profit;
+  recBranch.tradeId=trade.id;
+
+  if(result==='WIN'){
+    recBranch.status='CLOSED';
+    block.cycleAccum=+((block.cycleAccum||0)+profit).toFixed(2);
+    // Remove from active
+    br.activeRecoveryBranches=br.activeRecoveryBranches.filter(rb=>rb.id!==recBranchId);
+    // Mark branch in original event
+    const ev=(br.superEvents||[]).find(e=>e.id===recBranch.eventId);
+    if(ev){
+      const origBranch=ev.branches.find(b2=>b2.id===recBranch.originBranchId);
+      if(origBranch)origBranch.status='CLOSED';
+      if(ev.branches.every(b2=>b2.status==='CLOSED'))ev.status='CLOSED';
+    }
+  }else if(result==='LOSS'){
+    // Advance MG level
+    const maxLevel=mgSeq.length-1;
+    if(recBranch.mgLevel<maxLevel){
+      recBranch.mgLevel++;
+      recBranch.stake=mgSeq[recBranch.mgLevel];
+    }else{
+      // Max MG reached — mark as failed
+      recBranch.status='FAILED';
+      br.activeRecoveryBranches=br.activeRecoveryBranches.filter(rb=>rb.id!==recBranchId);
+      toast('⚠ RECOVERY BRANCH '+recBranch.label+' AGOTADO en '+BR_CFG[brokerId].name,'re');
+    }
+    recBranch.result=null; // reset so user can register next
+    recBranch.direction=null;
+  }else{
+    // DRAW - no change, reset for next attempt
+    recBranch.result=null;
+    recBranch.direction=null;
+  }
+
+  // Check target
+  if((block.cycleAccum||0)>=block.profitTarget){
+    toast('✓ TARGET alcanzado en '+BR_CFG[brokerId].name+' — Considera cerrar bloque','g');
+  }
+
+  persist();
+  render();
+}
+
+// Render superposition event section inside broker card
+function rSuperSection(brokerId){
+  const br=b(brokerId);
+  const cfg=BR_CFG[brokerId];
+  const block=bABlock(brokerId);
+  if(!block)return '';
+
+  const ui=_spUI[brokerId];
+  const mgSeq=mgSeqForBroker(brokerId,'normal');
+  const blockEvs=(br.superEvents||[]).filter(e=>e.blockId===block.id);
+  const activeRec=(br.activeRecoveryBranches||[]).filter(rb=>rb.blockId===block.id);
+  const blockPnl=block.profit||0;
+  const ca=+(block.cycleAccum||0).toFixed(2);
+
+  let html='<div class="br-section-title" style="margin-top:7px;color:#3498db;border-color:#1a3a5c">SUPERPOSITION EVENTS</div>';
+
+  // Target suggestion
+  if(ca>=block.profitTarget){
+    html+=`<div class="close-sug" style="border-color:#1a5c2c;background:#030a06">✓ TARGET ALCANZADO — CONSIDERA CERRAR BLOQUE</div>`;
+  }
+
+  // Block PnL summary
+  html+=`<div style="display:flex;gap:10px;font-size:10px;margin-bottom:5px;flex-wrap:wrap">
+    <span><span class="d2">P&L BLOQUE:</span> <span class="${blockPnl>=0?'g':'re'}" style="font-weight:500">${blockPnl>=0?'+':''}$${Math.abs(blockPnl).toFixed(2)}</span></span>
+    <span><span class="d2">TARGET:</span> $${block.profitTarget.toFixed(2)}</span>
+    <span><span class="d2">GAINS:</span> <span class="${ca>=block.profitTarget?'g':'go'}">+$${ca.toFixed(2)}</span></span>
+    <span><span class="d2">EVENTS:</span> ${blockEvs.length}</span>
+  </div>`;
+
+  // ── ACTIVE RECOVERY BRANCHES ──
+  if(activeRec.length>0){
+    html+=`<div class="sp-recovery-panel">
+      <div class="sp-recovery-title">ACTIVE RECOVERY BRANCHES (${activeRec.length})</div>`;
+    activeRec.forEach(rb=>{
+      const stk=mgSeq[Math.min(rb.mgLevel,mgSeq.length-1)];
+      const py=(br.payout/100);
+      const potWin=+(stk*py).toFixed(2);
+      html+=`<div class="sp-branch-card sp-branch-active" style="margin-bottom:6px;padding:8px 9px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+          <span style="color:#e67e22;font-size:10px;font-weight:600;letter-spacing:1px">BRANCH ${rb.label}</span>
+          <span class="badge bpend" style="font-size:8px">${rb.originEventLabel||'—'} · MG ${rb.mgLevel+1}</span>
+        </div>
+        <div style="display:flex;gap:10px;font-size:10px;margin-bottom:6px;flex-wrap:wrap">
+          <span>STAKE: <span class="am" style="font-weight:600">$${stk}</span></span>
+          <span>SI WIN: <span class="g" style="font-weight:600">+$${potWin}</span></span>
+        </div>
+        <div style="font-size:8px;color:#444;letter-spacing:1.5px;margin-bottom:4px;text-transform:uppercase">Dirección:</div>
+        <div style="display:flex;gap:4px;margin-bottom:5px">
+          <button class="dir-btn${rb.direction==='CALL'?' dir-call':''}" onclick="spSetRecoveryDirection('${brokerId}','${rb.id}','CALL')" style="flex:1;padding:6px 8px;font-size:10px;letter-spacing:1.5px;font-weight:${rb.direction==='CALL'?'600':'400'}">▲ CALL</button>
+          <button class="dir-btn${rb.direction==='PUT'?' dir-put':''}" onclick="spSetRecoveryDirection('${brokerId}','${rb.id}','PUT')" style="flex:1;padding:6px 8px;font-size:10px;letter-spacing:1.5px;font-weight:${rb.direction==='PUT'?'600':'400'}">▼ PUT</button>
+        </div>
+        ${rb.direction?`<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px">
+          <button class="res-btn res-win" onclick="spSetRecoveryResult('${brokerId}','${rb.id}','WIN')">▲ WIN</button>
+          <button class="res-btn res-loss" onclick="spSetRecoveryResult('${brokerId}','${rb.id}','LOSS')">▼ LOSS</button>
+          <button class="res-btn res-draw" onclick="spSetRecoveryResult('${brokerId}','${rb.id}','DRAW')">= DRAW</button>
+        </div>`:`<div style="font-size:9px;color:#3a3a3a;text-align:center;padding:4px;border:1px dashed #1e1e1e">← selecciona CALL o PUT</div>`}
+      </div>`;
+    });
+    html+=`</div>`;
+  }
+
+  // ── PENDING EVENT (pattern selected, results not all in) ──
+  if(ui.pendingEvent){
+    const ev=ui.pendingEvent;
+    const doneBranches=ev.branches.filter(b2=>b2.result!==null);
+    const wins=doneBranches.filter(b2=>b2.result==='WIN').length;
+    const losses=doneBranches.filter(b2=>b2.result==='LOSS').length;
+    const partialPnl=+doneBranches.reduce((s,b2)=>s+(b2.profit||0),0).toFixed(2);
+
+    html+=`<div style="border:1px solid #1a3a5c;background:#030810;padding:6px 8px;margin-bottom:5px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+        <span style="color:#3498db;font-size:9px;font-weight:600">NUEVO EVENTO · ${ev.pattern}</span>
+        <button onclick="spCancelPending('${brokerId}')" style="background:transparent;border:1px solid #3a1a1a;color:#e74c3c;font-family:'JetBrains Mono',monospace;font-size:8px;cursor:pointer;padding:1px 6px">✕ CANCELAR</button>
+      </div>`;
+
+    ev.branches.forEach(branch=>{
+      const done=branch.result!==null;
+      const py=(br.payout/100);
+      const stk=mgSeq[0];
+      const potWin=+(stk*py).toFixed(2);
+      const cls=`sp-branch-card sp-branch-${branch.direction.toLowerCase()}${done?' sp-branch-closed':''}`;
+      html+=`<div class="${cls}" style="padding:7px 8px;margin-bottom:5px">
+        <div style="display:flex;align-items:center;gap:6px;margin-bottom:${done?'0':'5px'}">
+          <span style="font-size:9px;color:#888;min-width:48px;font-weight:600;letter-spacing:.5px">BRANCH ${branch.label}</span>
+          <span class="badge b${branch.direction.toLowerCase()}" style="font-size:9px;padding:2px 7px">${branch.direction}</span>
+          <span class="d2" style="font-size:9px">STAKE: <span style="color:#fff">$${stk}</span></span>
+          ${done?`<span class="badge b${branch.result.toLowerCase()}" style="font-size:9px">${branch.result}</span>
+            <span class="${(branch.profit||0)>=0?'g':'re'}" style="font-size:10px;font-weight:600">${(branch.profit||0)>=0?'+':''}$${Math.abs(branch.profit||0).toFixed(2)}</span>`:''}
+        </div>
+        ${!done?`<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px">
+          <button class="res-btn res-win" onclick="spSetBranchResult('${brokerId}','${ev.id}','${branch.id}','WIN')">▲ WIN</button>
+          <button class="res-btn res-loss" onclick="spSetBranchResult('${brokerId}','${ev.id}','${branch.id}','LOSS')">▼ LOSS</button>
+          <button class="res-btn res-draw" onclick="spSetBranchResult('${brokerId}','${ev.id}','${branch.id}','DRAW')">= DRAW</button>
+        </div>`:''}
+      </div>`;
+    });
+
+    if(doneBranches.length>0){
+      html+=`<div style="font-size:9px;color:#888;margin-top:3px">${wins}W/${losses}L · Parcial: <span class="${partialPnl>=0?'g':'re'}">${partialPnl>=0?'+':''}$${Math.abs(partialPnl).toFixed(2)}</span></div>`;
+    }
+    html+=`</div>`;
+  }
+
+  // ── PATTERN PICKER ──
+  if(ui.showPatternPicker && !ui.pendingEvent){
+    html+=`<div style="border:1px solid #1a3a5c;padding:6px 8px;background:#030810;margin-bottom:5px">
+      <div style="font-size:8px;color:#3498db;letter-spacing:1.5px;margin-bottom:5px">SELECCIONAR PATRÓN</div>
+      <div class="sp-pattern-grid">
+        ${Object.keys(SP_PATTERNS).map(k=>{
+          const dirs=SP_PATTERNS[k];
+          const colored=dirs.map(d=>`<span style="color:${d==='CALL'?'#2ecc71':'#e74c3c'};font-weight:600">${d}</span>`).join('<span style="color:#333"> / </span>');
+          return`<button class="sp-pattern-btn${ui.selectedPattern===k?' sel':''}" onclick="spSelectPattern('${brokerId}','${k}')" style="padding:6px 4px">${colored}</button>`;
+        }).join('')}
+      </div>
+      <button onclick="spCancelPending('${brokerId}')" style="margin-top:5px;background:transparent;border:1px solid #2a1a1a;color:#555;font-family:'JetBrains Mono',monospace;font-size:8px;cursor:pointer;padding:2px 8px;width:100%">CANCELAR</button>
+    </div>`;
+  }
+
+  // ── NEW SUPERPOSITION EVENT BUTTON ──
+  if(!ui.pendingEvent && !ui.showPatternPicker && !isCooldownLocked()){
+    html+=`<button class="sp-btn" onclick="spShowPatternPicker('${brokerId}')">⊞ SUPERPOSITION EVENT</button>`;
+  }
+
+  // ── PAST EVENTS (last 3) ──
+  if(blockEvs.length>0){
+    html+=`<div style="margin-top:6px"><div class="br-section-title" style="font-size:7px">EVENTOS RECIENTES</div>`;
+    blockEvs.slice(-3).reverse().forEach((ev,idx)=>{
+      const statusCls=ev.status==='CLOSED'?'bres':ev.status==='RECOVERY_PENDING'?'bpend':'bact';
+      const statusLbl=ev.status==='CLOSED'?'CLOSED':ev.status==='RECOVERY_PENDING'?'REC PEND':'OPEN';
+      const pnlCls=ev.totalProfit>=0?'g':'re';
+      html+=`<div style="display:flex;align-items:center;gap:6px;font-size:9px;padding:3px 0;border-bottom:1px solid #0f0f0f;flex-wrap:wrap">
+        <span class="d2">SPX-${String(ev.eventNum).padStart(3,'0')}</span>
+        <span class="d2" style="font-size:8px">${ev.pattern}</span>
+        <span>${ev.wins||0}W/${ev.losses||0}L</span>
+        <span class="${pnlCls}">${(ev.totalProfit||0)>=0?'+':''}$${Math.abs(ev.totalProfit||0).toFixed(2)}</span>
+        <span class="badge ${statusCls}" style="font-size:7px">${statusLbl}</span>
+      </div>`;
+    });
+    html+=`</div>`;
+  }
+
+  return html;
+}
+
 // ─── UI HELPERS ───────────────────────────────────────────────────────────────
 function setUseRecovery(val){
   G.useRecoveryTickets=val;
@@ -862,14 +1337,6 @@ function rGlobalControl(){
   const statusBadge=anySess?'<span class="badge bopen">OPEN</span>':'<span class="badge bclosed">CLOSED</span>';
   return`<div class="gc-bar">
     <div class="gc-section">
-      <div class="gc-label">DIRECTION (GLOBAL)</div>
-      <div style="display:flex;gap:4px;margin-top:3px">
-        <button class="dir-btn${G.direction==='CALL'?' dir-call':''}" data-dir="CALL" onclick="setDir('CALL')">▲ CALL</button>
-        <button class="dir-btn${G.direction==='PUT'?' dir-put':''}" data-dir="PUT" onclick="setDir('PUT')">▼ PUT</button>
-      </div>
-    </div>
-    <div class="gc-sep"></div>
-    <div class="gc-section">
       <div class="gc-label">PAYOUT DEFAULT</div>
       <div style="display:flex;align-items:center;gap:4px;margin-top:3px">
         <input type="number" id="inp-payout-default" value="${G.payoutDefault}" step="1" min="50" max="100" style="width:46px;height:26px;font-size:11px" onchange="G.payoutDefault=parseInt(this.value);persist()">
@@ -947,17 +1414,14 @@ function rBrokerCard(id){
     <div class="br-op-grid">
       <div><div class="br-label">ASSET</div>
         <input id="asset-${id}" value="${br.asset}" placeholder="EUR/USD..." style="height:26px;font-size:10px;text-transform:uppercase" oninput="BS['${id}'].asset=this.value.toUpperCase()"></div>
-      <div><div class="br-label">STAKE ACTUAL</div>
-        <div style="display:flex;align-items:center;gap:2px">
-          <span class="d2" style="flex-shrink:0">$</span>
-          <input id="stake-${id}" type="number" step="0.01" min="0.01" value="${block?sugStake:1}" style="height:26px;font-size:10px"></div></div>
       <div><div class="br-label">PAYOUT %</div>
         <input type="number" id="payout-${id}" value="${br.payout}" step="1" min="50" max="100" style="height:26px;font-size:10px" onchange="BS['${id}'].payout=parseInt(this.value);persist()"></div>
+      <div><div class="br-label">BALANCE</div><div style="font-size:13px;font-weight:500;color:${cfg.color}">${capDisplay}</div></div>
     </div>
     <div class="br-op-row" style="margin-top:6px">
-      <div><div class="br-label">BALANCE</div><div style="font-size:13px;font-weight:500;color:${cfg.color}">${capDisplay}</div></div>
       <div><div class="br-label">P&L SESIÓN</div><div class="${sessPnl>=0?'g':'re'}" style="font-size:13px;font-weight:500">${sess?fmtS(sessPnl):'—'}</div></div>
-      <div><div class="br-label">MG LEVEL</div><div style="font-size:13px">${mgLvl+1} / ${mgSeq.length}</div></div>
+      <div><div class="br-label">P&L BLOQUE</div><div class="${blockPnl>=0?'g':'re'}" style="font-size:13px;font-weight:500">${block?fmtS(blockPnl):'—'}</div></div>
+      <div><div class="br-label">PAYOUT ACTIVO</div><div style="font-size:13px">${br.payout}%</div></div>
     </div>`;
 
   // ── BLOCK INFO
@@ -973,45 +1437,56 @@ function rBrokerCard(id){
       <div><div class="br-label">CYCLE GAINS</div><div class="${ca>=(block?block.profitTarget:99)?'g':ca>0?'go':'d2'}">${block?'+$'+ca.toFixed(2):'—'}</div></div>
     </div>`:'';
 
-  // ── MG BAR
+  // ── MG BAR — reflects deepest active superposition recovery branch level
+  const activeRecBranches=block?(br.activeRecoveryBranches||[]).filter(rb=>rb.blockId===block.id):[];
+  const deepestRecMgLevel=activeRecBranches.length>0?Math.max(...activeRecBranches.map(rb=>rb.mgLevel)):null;
+  const hasActiveRec=activeRecBranches.length>0;
+  const recBranchLabels=activeRecBranches.map(rb=>rb.label+':MG'+(rb.mgLevel+1)).join(' ');
+
   const mgBar=br.mgCustomEnabled?`
-    <div class="br-section-title" style="margin-top:7px">CUSTOM MARTINGALE <span class="d2" style="font-size:7px;letter-spacing:0">${mgSeq.join('→')}</span></div>
+    <div class="br-section-title" style="margin-top:7px">CUSTOM MARTINGALE <span class="d2" style="font-size:7px;letter-spacing:0">${mgSeq.join('→')}</span>${hasActiveRec?` <span style="color:#e67e22;font-size:7px">[${recBranchLabels}]</span>`:''}</div>
     <div class="mg-row">
       ${mgSeq.map((v,i)=>{
         let cls='mg-n';
-        if(block){if(i<mgLvl)cls+=' done';else if(i===mgLvl)cls+=' cur';}
-        const isAct=block&&i===mgLvl;
-        return`<div class="${cls}">${isAct?`<span class="mg-sub" style="color:#2ecc71">ACT</span>`:''}$${v}</div>${i<mgSeq.length-1?'<span class="mg-sep">›</span>':''}`;
+        const isCurRec=hasActiveRec&&i===deepestRecMgLevel;
+        const isMultiRec=hasActiveRec&&activeRecBranches.some(rb=>rb.mgLevel===i);
+        if(block){if(hasActiveRec){if(i<deepestRecMgLevel)cls+=' rdone';if(isCurRec)cls+=' rcur';}else{if(i<mgLvl)cls+=' done';else if(i===mgLvl)cls+=' cur';}}
+        const lbl=isMultiRec?`<span class="mg-sub" style="color:#e67e22">${activeRecBranches.filter(rb=>rb.mgLevel===i).map(rb=>rb.label).join('/')}</span>`:(!hasActiveRec&&block&&i===mgLvl)?`<span class="mg-sub" style="color:#2ecc71">ACT</span>`:'';
+        return`<div class="${cls}">${lbl}$${v}</div>${i<mgSeq.length-1?'<span class="mg-sep">›</span>':''}`;
       }).join('')}
     </div>`
   :G.useRecoveryTickets?`
-    <div class="br-section-title" style="margin-top:7px">MARTINGALE SEQUENCE <span class="d2" style="font-size:7px;letter-spacing:0">NORMAL: 1-2-5-11 &nbsp;|&nbsp; RECOVERY: 23-50-104</span></div>
-    <div class="mg-row">
-      ${MG_N.map((v,i)=>{
-        let cls='mg-n';
-        if(block&&!recActive){if(i<mgLvl)cls+=' done';else if(i===mgLvl)cls+=' cur';}
-        const isAct=block&&!recActive&&i===mgLvl;
-        return`<div class="${cls}">${isAct?`<span class="mg-sub" style="color:#2ecc71">ACTUAL</span>`:''}$${v}</div>${i<3?'<span class="mg-sep">›</span>':''}`;
-      }).join('')}
-      <span class="mg-wall">|</span>
-      ${MG_R.map((v,i)=>{
-        let cls='mg-n rpend';
-        if(recActive){if(i<br.recState.level)cls='mg-n rdone';else if(i===br.recState.level)cls='mg-n rcur';}
-        const isAct=recActive&&i===br.recState.level;
-        return`<div class="${cls}">${isAct?`<span class="mg-sub" style="color:#e67e22">ACTUAL</span>`:''}$${v}</div>${i<2?'<span class="mg-sep">›</span>':''}`;
-      }).join('')}
-    </div>`
-  :`
-    <div class="br-section-title" style="margin-top:7px">FULL MARTINGALE <span class="d2" style="font-size:7px;letter-spacing:0">1→2→5→11→23→50→104</span></div>
+    <div class="br-section-title" style="margin-top:7px">MARTINGALE SEQUENCE <span class="d2" style="font-size:7px;letter-spacing:0">1→2→5→11 | REC: 23→50→104</span>${hasActiveRec?` <span style="color:#e67e22;font-size:7px">[${recBranchLabels}]</span>`:''}</div>
     <div class="mg-row">
       ${MG_FULL.map((v,i)=>{
         let cls='mg-n';
-        if(block){if(i<mgLvl)cls+=' done';else if(i===mgLvl)cls+=' cur';}
-        const isAct=block&&i===mgLvl;
-        return`<div class="${cls}">${isAct?`<span class="mg-sub" style="color:#2ecc71">ACT</span>`:''}$${v}</div>${i<6?'<span class="mg-sep">›</span>':''}`;
+        const isCurRec=hasActiveRec&&i===deepestRecMgLevel;
+        const isMultiRec=hasActiveRec&&activeRecBranches.some(rb=>rb.mgLevel===i);
+        if(block){
+          if(hasActiveRec){
+            if(i<deepestRecMgLevel)cls+=' rdone';
+            if(isCurRec)cls+=' rcur';
+          }else if(!recActive){
+            if(i<mgLvl)cls+=' done';else if(i===mgLvl)cls+=' cur';
+          }
+        }
+        const lbl=isMultiRec?`<span class="mg-sub" style="color:#e67e22">${activeRecBranches.filter(rb=>rb.mgLevel===i).map(rb=>rb.label).join('/')}</span>`:(!hasActiveRec&&block&&!recActive&&i===mgLvl)?`<span class="mg-sub" style="color:#2ecc71">ACT</span>`:'';
+        const sep=i===3?'<span class="mg-wall">|</span>':i<6?'<span class="mg-sep">›</span>':'';
+        return`<div class="${cls}">${lbl}$${v}</div>${sep}`;
+      }).join('')}
+    </div>`
+  :`
+    <div class="br-section-title" style="margin-top:7px">FULL MARTINGALE <span class="d2" style="font-size:7px;letter-spacing:0">1→2→5→11→23→50→104</span>${hasActiveRec?` <span style="color:#e67e22;font-size:7px">[${recBranchLabels}]</span>`:''}</div>
+    <div class="mg-row">
+      ${MG_FULL.map((v,i)=>{
+        let cls='mg-n';
+        const isCurRec=hasActiveRec&&i===deepestRecMgLevel;
+        const isMultiRec=hasActiveRec&&activeRecBranches.some(rb=>rb.mgLevel===i);
+        if(block){if(hasActiveRec){if(i<deepestRecMgLevel)cls+=' rdone';if(isCurRec)cls+=' rcur';}else{if(i<mgLvl)cls+=' done';else if(i===mgLvl)cls+=' cur';}}
+        const lbl=isMultiRec?`<span class="mg-sub" style="color:#e67e22">${activeRecBranches.filter(rb=>rb.mgLevel===i).map(rb=>rb.label).join('/')}</span>`:(!hasActiveRec&&block&&i===mgLvl)?`<span class="mg-sub" style="color:#2ecc71">ACT</span>`:'';
+        return`<div class="${cls}">${lbl}$${v}</div>${i<6?'<span class="mg-sep">›</span>':''}`;
       }).join('')}
     </div>`;
-
   // ── BOTONES
   let buttons='';
   if(recActive){
@@ -1029,13 +1504,7 @@ function rBrokerCard(id){
         <button class="res-btn res-draw" onclick="regRecTrade('${id}','DRAW')">= DRAW</button>
       </div>`;
   }else if(block){
-    buttons=`
-      <div class="br-section-title" style="margin-top:7px">BOTONES</div>
-      <div class="res-row">
-        <button class="res-btn res-win" onclick="regTrade('${id}','WIN')">▲ WIN</button>
-        <button class="res-btn res-loss" onclick="regTrade('${id}','LOSS')">▼ LOSS</button>
-        <button class="res-btn res-draw" onclick="regTrade('${id}','DRAW')">= DRAW</button>
-      </div>`;
+    buttons=`${rSuperSection(id)}`;
   }else if(sess){
     buttons=`
       <div class="br-section-title" style="margin-top:7px">OPEN BLOCK</div>
@@ -1057,25 +1526,39 @@ function rBrokerCard(id){
 
   // ── REGISTRO
   const brTrades=br.trades.filter(t=>!t.isRecovery).slice(-5).reverse();
+  const blockSuperEvs=block?(br.superEvents||[]).filter(e=>e.blockId===block.id):[];
   const logSection=`
-    <div class="br-section-title" style="margin-top:7px">REGISTRO (ÚLTIMOS TRADES)</div>
-    ${brTrades.length?`<div style="overflow-x:auto"><table class="tbl">
-      <thead><tr><th>#</th><th>HORA</th><th>ASSET</th><th>DIR</th><th>STAKE</th><th>PAY</th><th>RES</th><th>P&L</th><th>BALANCE</th><th>MG</th></tr></thead>
-      <tbody>${brTrades.map(t=>{
+    <div class="br-section-title" style="margin-top:7px">REGISTRO</div>
+    ${blockSuperEvs.length?`
+      <div style="font-size:8px;color:#444;letter-spacing:1px;margin-bottom:3px">SUPERPOSITION EVENTS DEL BLOQUE</div>
+      ${blockSuperEvs.slice(-3).reverse().map(ev=>{
+        const pnlCls=(ev.totalProfit||0)>=0?'g':'re';
+        const stCls=ev.status==='CLOSED'?'bres':ev.status==='RECOVERY_PENDING'?'bpend':'bact';
+        const branchDetails=ev.branches.map(b2=>`<span class="badge b${(b2.direction||''). toLowerCase()}" style="font-size:7px;margin-right:1px">${b2.direction||'?'}</span><span class="badge b${(b2.result||'draw').toLowerCase()}" style="font-size:7px;margin-right:2px">${b2.result||'?'}</span>`).join('');
+        return`<div style="border:1px solid #1a1a1a;padding:4px 6px;margin-bottom:3px;font-size:9px">
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+            <span class="d2">SPX-${String(ev.eventNum).padStart(3,'0')}</span>
+            <span style="font-size:8px;color:#3498db">${ev.pattern}</span>
+            ${branchDetails}
+            <span class="${pnlCls}">${(ev.totalProfit||0)>=0?'+':''}$${Math.abs(ev.totalProfit||0).toFixed(2)}</span>
+            <span class="badge ${stCls}" style="font-size:7px">${ev.status='CLOSED'?'CLOSED':ev.status==='RECOVERY_PENDING'?'REC':'OPEN'}</span>
+          </div>
+        </div>`;
+      }).join('')}`:''}
+    ${brTrades.filter(t=>!t.isSuperpositionBranch).length?`<div style="overflow-x:auto"><table class="tbl">
+      <thead><tr><th>#</th><th>HORA</th><th>DIR</th><th>STAKE</th><th>RES</th><th>P&L</th><th>BALANCE</th></tr></thead>
+      <tbody>${brTrades.filter(t=>!t.isSuperpositionBranch).map(t=>{
         const pc=t.profit>0?'g':t.profit<0?'re':'go';
         return`<tr>
           <td class="d2">${t.tradeNum}</td>
           <td class="d2">${t.time}</td>
-          <td>${t.asset||'—'}</td>
           <td><span class="badge b${t.direction.toLowerCase()}">${t.direction}</span></td>
           <td>$${t.amount.toFixed(2)}</td>
-          <td>${t.payout}%</td>
           <td><span class="badge b${t.result.toLowerCase()}">${t.result}</span></td>
           <td class="${pc}">${t.profit===0?'$0.00':fmtS(t.profit)}</td>
-          <td>${fmt(t.capitalAfter)}</td>
-          <td class="d2">${t.mgLevel+1}</td></tr>`;
-      }).join('')}</tbody></table></div>`
-    :`<div style="font-size:10px;color:#333">Sin trades recientes.</div>`}
+          <td>${fmt(t.capitalAfter)}</td></tr>`;
+      }).join('')}</tbody></table></div>`:''}
+    ${!blockSuperEvs.length && !brTrades.filter(t=>!t.isSuperpositionBranch).length?`<div style="font-size:10px;color:#333">Sin registros en este bloque.</div>`:''}
     <div style="text-align:center;margin-top:6px">
       <button class="btn btn-sm" style="font-size:9px;color:#444;border-color:#1a1a1a" onclick="setView('history')">VER HISTORIAL COMPLETO</button>
     </div>`;
@@ -1513,6 +1996,10 @@ function exportXLSX(){
   const s5=[['DÍA','FECHA','HORA','CAPITAL','NOTA']];
   G.capitalHistory.forEach(e=>s5.push([e.dayNum?'DAY '+e.dayNum:'',e.date,e.time,e.capital,e.note]));
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(s5),'CAPITAL HIST');
+  // Superposition Events sheet
+  const s6=[['BROKER','EVENT ID','FECHA','HORA','BLOQUE','PATTERN','WINS','LOSSES','DRAWS','P&L TOTAL','STATUS']];
+  BIDS.forEach(id=>{const cfg=BR_CFG[id]||{name:'?'};(b(id).superEvents||[]).forEach(ev=>{s6.push([cfg.name,'SPX-'+String(ev.eventNum).padStart(3,'0'),ev.date||'',ev.time||'',ev.blockId?'B?':'?',ev.pattern||'',ev.wins||0,ev.losses||0,ev.draws||0,ev.totalProfit||0,ev.status||'']);});});
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(s6),'SUPER EVENTS');
   XLSX.writeFile(wb,'JORMUND_MULTI_'+todayD()+'.xlsx');
 }
 
@@ -2152,6 +2639,10 @@ function validateState(){
     if(typeof br.enabled==='undefined')br.enabled=true;
     if(typeof br.mgCustomEnabled==='undefined')br.mgCustomEnabled=false;
     if(!Array.isArray(br.mgNormalCustom))br.mgNormalCustom=[];
+    // Superposition fields (backward compat)
+    if(!Array.isArray(br.superEvents))br.superEvents=[];
+    if(!Array.isArray(br.superBranches))br.superBranches=[];
+    if(!Array.isArray(br.activeRecoveryBranches))br.activeRecoveryBranches=[];
   });
 }
 
